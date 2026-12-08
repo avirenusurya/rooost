@@ -11,6 +11,7 @@ import {
 import {
   addSessionsByDay,
   currentStreak,
+  finishedCards,
   mondayOf,
   secondsByDay,
   secondsByLabel,
@@ -178,6 +179,11 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
   const yearStart = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1);
   const yearSeconds = sumBetween(overall, yearStart, today);
 
+  const finished = useMemo(
+    () => finishedCards(workspace.boards, workspace.sessions),
+    [workspace.boards, workspace.sessions],
+  );
+
   const pins = activePins(workspace).sort((a, b) => a.card.due!.localeCompare(b.card.due!));
 
   const deadlines = workspace.boards
@@ -194,6 +200,8 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
       .filter((card) => card.due === selectedDay)
       .map((card) => ({ board, card, done: isCardDone(board, card.id) })),
   );
+  // What was finished that day. Cards that were also due that day are already listed above.
+  const finishedOnDay = finished.filter(({ card, day }) => day === selectedDay && card.due !== selectedDay);
   const dayTotal = dayEntries.reduce((sum, entry) => sum + entry.seconds, 0);
 
   const boardNameOf = (boardId: string, fallback: string) =>
@@ -281,6 +289,7 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
             <Calendar
               boards={workspace.boards}
               totals={heat}
+              finished={finished}
               selected={selectedDay}
               onSelect={setSelectedDay}
               onOpenCard={onOpenCard}
@@ -356,6 +365,24 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
                       <span className="row-sub">{board.title}</span>
                     </button>
                     <span className={done ? 'row-due' : 'row-due is-soon'}>{done ? 'Done' : 'Due'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {finishedOnDay.length > 0 && (
+              <ul className="rows rows--due" aria-label="Finished this day">
+                {finishedOnDay.map(({ board, card, approximate }) => (
+                  <li key={card.id} className="row" data-accent={board.color}>
+                    <button type="button" className="row-main" onClick={() => onOpenCard(card.id)}>
+                      <span className="row-title">{card.title}</span>
+                      <span className="row-sub">{board.title}</span>
+                    </button>
+                    <span
+                      className="row-due"
+                      title={approximate ? 'Finished before rooost kept finish days. This is the last day it was tracked.' : undefined}
+                    >
+                      {approximate ? 'Last tracked' : 'Finished'}
+                    </span>
                   </li>
                 ))}
               </ul>

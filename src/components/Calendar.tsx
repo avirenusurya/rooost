@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { formatDuration, isOverdue, toDateKey } from '../board/dates';
+import type { Finished } from '../board/stats';
 import { isCardDone, type Board, type Card } from '../board/types';
 import { ChevronRightIcon } from './Icons';
 
@@ -12,18 +13,19 @@ const weekdays = Array.from({ length: 7 }, (_, i) =>
   new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(2024, 0, 1 + i)),
 );
 
-type Due = { board: Board; card: Card; done: boolean };
+type Due = { board: Board; card: Card; done: boolean; approximate?: boolean };
 
 type CalendarProps = {
   boards: Board[];
   /** Seconds tracked per day, keyed YYYY-MM-DD. */
   totals: Map<string, number>;
+  finished: Finished[];
   selected: string;
   onSelect: (key: string) => void;
   onOpenCard: (id: string) => void;
 };
 
-export function Calendar({ boards, totals, selected, onSelect, onOpenCard }: CalendarProps) {
+export function Calendar({ boards, totals, finished, selected, onSelect, onOpenCard }: CalendarProps) {
   const [month, setMonth] = useState(() => {
     const today = new Date();
     return new Date(today.getFullYear(), today.getMonth(), 1);
@@ -43,6 +45,18 @@ export function Calendar({ boards, totals, selected, onSelect, onOpenCard }: Cal
     for (const list of map.values()) list.sort((a, b) => Number(a.done) - Number(b.done));
     return map;
   }, [boards]);
+
+  // Cards finished on a day, unless they're already there because they were due that day.
+  const finishedByDay = useMemo(() => {
+    const map = new Map<string, Due[]>();
+    for (const { board, card, day, approximate } of finished) {
+      if (card.due === day) continue;
+      const list = map.get(day) ?? [];
+      list.push({ board, card, done: true, approximate });
+      map.set(day, list);
+    }
+    return map;
+  }, [finished]);
 
   // Six rows of Monday-first weeks, so the grid never changes height between months.
   const cells = useMemo(() => {
@@ -95,11 +109,14 @@ export function Calendar({ boards, totals, selected, onSelect, onOpenCard }: Cal
         ))}
         {cells.map(({ date, key, inMonth }) => {
           const due = dueByDay.get(key) ?? [];
+          const finished = finishedByDay.get(key) ?? [];
+          const chips = [...due, ...finished];
           const seconds = totals.get(key) ?? 0;
           const label = [
             dayLabel.format(date),
             seconds > 0 ? `${formatDuration(seconds)} tracked` : '',
             due.length > 0 ? `${due.length} due` : '',
+            finished.length > 0 ? `${finished.length} finished` : '',
           ]
             .filter(Boolean)
             .join(', ');
@@ -126,7 +143,7 @@ export function Calendar({ boards, totals, selected, onSelect, onOpenCard }: Cal
                 {seconds > 0 && <span className="cal-time">{formatDuration(seconds)}</span>}
               </div>
               <div className="cal-chips">
-                {due.slice(0, MAX_CHIPS).map(({ board, card, done }) => (
+                {chips.slice(0, MAX_CHIPS).map(({ board, card, done, approximate }) => (
                   <button
                     key={card.id}
                     type="button"
@@ -134,15 +151,20 @@ export function Calendar({ boards, totals, selected, onSelect, onOpenCard }: Cal
                     className={[
                       'cal-chip',
                       done ? 'is-done' : '',
+                      approximate ? 'is-approx' : '',
                       !done && isOverdue(card.due!) ? 'is-late' : '',
                     ].join(' ')}
-                    title={`${card.title} · ${board.title}`}
+                    title={
+                      approximate
+                        ? `${card.title} · ${board.title} · finish day unknown, last tracked this day`
+                        : `${card.title} · ${board.title}`
+                    }
                     onClick={() => onOpenCard(card.id)}
                   >
                     {card.title}
                   </button>
                 ))}
-                {due.length > MAX_CHIPS && <span className="cal-more">+{due.length - MAX_CHIPS} more</span>}
+                {chips.length > MAX_CHIPS && <span className="cal-more">+{chips.length - MAX_CHIPS} more</span>}
               </div>
             </div>
           );

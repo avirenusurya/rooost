@@ -1,6 +1,6 @@
 import { DEFAULT_LABELS } from './labels';
 import { readBoard } from './transfer';
-import { createWorkspace, type Workspace } from './types';
+import { createWorkspace, withDoneColumn, type Workspace } from './types';
 
 /**
  * Everything the app knows about persistence. To move to Supabase, write a
@@ -56,7 +56,7 @@ function withCurrentFields(workspace: Workspace): Workspace {
     ...workspace,
     labels: Array.isArray(workspace.labels) ? workspace.labels : DEFAULT_LABELS,
     activeBoardId: known ? workspace.activeBoardId : workspace.boards[0].id,
-    boards: workspace.boards.map((board) => ({ ...board, color: board.color ?? 'green' })),
+    boards: workspace.boards.map((board) => withDoneColumn({ ...board, color: board.color ?? 'green' })),
   };
 }
 

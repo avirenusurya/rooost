@@ -3,6 +3,7 @@ import { LABEL_COLORS, MAX_TAG_NAME } from './labels';
 import {
   BOARD_COLORS,
   uid,
+  withDoneColumn,
   type Board,
   type BoardColor,
   type Card,
@@ -122,6 +123,8 @@ function readCard(value: unknown): Card | null {
     due: card.due,
     checklist: items,
     pinned: card.pinned === true,
+    // Added later, so a missing or unreadable time just means "finished on an unknown day".
+    ...(isTime(card.doneAt) ? { doneAt: card.doneAt } : {}),
   };
 }
 
@@ -137,7 +140,12 @@ function readColumn(value: unknown): Column | null {
   ) {
     return null;
   }
-  return { id: column.id, title: column.title, cardIds: column.cardIds as string[] };
+  return {
+    id: column.id,
+    title: column.title,
+    cardIds: column.cardIds as string[],
+    ...(column.done === true ? { done: true } : {}),
+  };
 }
 
 export function readBoard(value: unknown): Board | null {
@@ -174,17 +182,19 @@ export function readBoard(value: unknown): Board | null {
       if (!Object.hasOwn(cards, id) || placedCards.has(id)) return null;
       placedCards.add(id);
     }
-    columns.push(column);
+    // Only one finish line: if a file marks more, the first one counts.
+    const extraDone = column.done && columns.some((item) => item.done);
+    columns.push(extraDone ? { id: column.id, title: column.title, cardIds: column.cardIds } : column);
   }
   if (placedCards.size !== entries.length) return null;
 
-  return {
+  return withDoneColumn({
     id: board.id,
     title: board.title,
     color: (board.color as BoardColor | undefined) ?? 'green',
     columns,
     cards,
-  };
+  });
 }
 
 function readSession(value: unknown): Session | null {
@@ -287,6 +297,7 @@ function withFreshIds(board: Board) {
       id: uid(),
       title: column.title,
       cardIds: column.cardIds.map((id) => cardIds.get(id)!),
+      ...(column.done ? { done: true } : {}),
     })),
     cards: Object.fromEntries(
       Object.values(board.cards).map((card) => {

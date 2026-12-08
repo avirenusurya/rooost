@@ -1185,6 +1185,26 @@ kbd {
   padding-top: 8px;
 }
 
+.column-earlier {
+  flex: none;
+  align-self: center;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--done-ink);
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.8;
+  transition:
+    background 150ms var(--ease),
+    opacity 150ms var(--ease);
+}
+
+.column-earlier:hover {
+  background: var(--done-hover);
+  opacity: 1;
+}
+
 .add-card {
   display: flex;
   align-items: center;
@@ -1249,6 +1269,8 @@ kbd {
 
 .composer-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
 }
 
@@ -3104,6 +3126,11 @@ button.hm:hover {
 .cal-chip.is-done {
   opacity: 0.55;
   text-decoration: line-through;
+}
+
+/* Finished before finish days were kept; placed on the last day it was tracked. */
+.cal-chip.is-approx {
+  font-style: italic;
 }
 
 .cal-more {

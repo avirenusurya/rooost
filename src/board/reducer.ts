@@ -2,6 +2,8 @@ import {
   doneColumnOf,
   findCard,
   isCardDone,
+  withDoneColumn,
+  withoutDoneAt,
   type Board,
   type BoardColor,
   type Card,
@@ -22,11 +24,11 @@ export type BoardAction =
   | { type: 'renameColumn'; id: string; title: string }
   | { type: 'deleteColumn'; id: string }
   | { type: 'moveColumn'; activeId: string; overId: string }
-  | { type: 'addCard'; columnId: string; card: Card }
+  | { type: 'addCard'; columnId: string; card: Card; at: number }
   | { type: 'updateCard'; id: string; patch: Partial<Omit<Card, 'id'>> }
   | { type: 'deleteCard'; id: string }
-  | { type: 'moveCard'; cardId: string; toColumnId: string; index: number }
-  | { type: 'duplicateCard'; sourceId: string; card: Card }
+  | { type: 'moveCard'; cardId: string; toColumnId: string; index: number; at: number }
+  | { type: 'duplicateCard'; sourceId: string; card: Card; at: number }
   | { type: 'sortColumnByDue'; id: string }
   | { type: 'clearDone' };
 
@@ -37,7 +39,7 @@ export type WorkspaceAction =
   | { type: 'addBoard'; board: Board }
   | { type: 'deleteBoard'; id: string; fallback: Board }
   | { type: 'moveBoard'; activeId: string; overId: string }
-  | { type: 'moveCardToBoard'; cardId: string; toBoardId: string }
+  | { type: 'moveCardToBoard'; cardId: string; toBoardId: string; at: number }
   | { type: 'moveLabel'; activeId: string; overId: string }
   | { type: 'addLabel'; label: Label }
   | { type: 'updateLabel'; id: string; patch: Partial<Omit<Label, 'id'>> }
@@ -80,11 +82,33 @@ function moveCard(board: Board, cardId: string, toColumnId: string, index: numbe
   };
 }
 
-export function boardReducer(board: Board, action: BoardAction): Board {
-  switch (action.type) {
-    case 'replace':
-      return action.board;
+/** Cards that reach Done remember when, so it can show today's. Cards that leave it forget. */
+function markFinished(before: Board, after: Board, at: number): Board {
+  const wasDone = new Set(doneColumnOf(before)?.cardIds);
+  const isDone = new Set(doneColumnOf(after)?.cardIds);
+  let cards = after.cards;
+  const set = (card: Card) => {
+    if (cards === after.cards) cards = { ...after.cards };
+    cards[card.id] = card;
+  };
+  for (const id of isDone) {
+    if (!wasDone.has(id) && cards[id]) set({ ...cards[id], doneAt: at });
+  }
+  for (const id of wasDone) {
+    if (!isDone.has(id) && cards[id]?.doneAt !== undefined) set(withoutDoneAt(cards[id]));
+  }
+  return cards === after.cards ? after : { ...after, cards };
+}
 
+export function boardReducer(board: Board, action: BoardAction): Board {
+  // Putting back a saved copy (a cancelled drag) keeps its finish times as they were.
+  if (action.type === 'replace') return action.board;
+  const next = withDoneColumn(changeBoard(board, action));
+  return 'at' in action ? markFinished(board, next, action.at) : next;
+}
+
+function changeBoard(board: Board, action: Exclude<BoardAction, { type: 'replace' }>): Board {
+  switch (action.type) {
     case 'renameBoard':
       return { ...board, title: action.title };
 
@@ -92,9 +116,10 @@ export function boardReducer(board: Board, action: BoardAction): Board {
       return { ...board, color: action.color };
 
     case 'addColumn': {
-      // The last column is the finish line, so new columns go in front of it.
+      // New columns go in front of the finish line.
       const added = { id: action.id, title: action.title, cardIds: [] };
-      const at = board.columns.length >= 2 ? board.columns.length - 1 : board.columns.length;
+      const done = doneColumnOf(board);
+      const at = done ? board.columns.indexOf(done) : board.columns.length;
       return { ...board, columns: [...board.columns.slice(0, at), added, ...board.columns.slice(at)] };
     }
 
@@ -108,7 +133,8 @@ export function boardReducer(board: Board, action: BoardAction): Board {
 
     case 'deleteColumn': {
       const column = board.columns.find((item) => item.id === action.id);
-      if (!column) return board;
+      // The Done column stays, so finished work always has somewhere to go.
+      if (!column || column === doneColumnOf(board)) return board;
       const cards = { ...board.cards };
       column.cardIds.forEach((id) => delete cards[id]);
       return { ...board, cards, columns: board.columns.filter((item) => item.id !== action.id) };
@@ -157,7 +183,7 @@ export function boardReducer(board: Board, action: BoardAction): Board {
       if (!from) return board;
       // A finished card is copied to be done again, so the copy goes back to the start.
       const finished = from === doneColumnOf(board);
-      const to = finished ? board.columns[0] : from;
+      const to = finished ? (board.columns.find((column) => column !== from) ?? from) : from;
       const at = finished ? to.cardIds.length : from.cardIds.indexOf(action.sourceId) + 1;
       return {
         ...board,
@@ -197,7 +223,7 @@ export function boardReducer(board: Board, action: BoardAction): Board {
 }
 
 /** Keeps the card's id, so its hours and any running timer come along with it. */
-function moveCardToBoard(workspace: Workspace, cardId: string, toBoardId: string): Workspace {
+function moveCardToBoard(workspace: Workspace, cardId: string, toBoardId: string, at: number): Workspace {
   const found = findCard(workspace, cardId);
   const target = workspace.boards.find((board) => board.id === toBoardId);
   if (!found || !target || target.id === found.board.id || target.columns.length === 0) return workspace;
@@ -205,10 +231,18 @@ function moveCardToBoard(workspace: Workspace, cardId: string, toBoardId: string
   const source = found.board;
   const from = source.columns.find((column) => column.cardIds.includes(cardId));
   if (!from) return workspace;
+  const wasDone = isCardDone(source, cardId);
   const destination =
-    (isCardDone(source, cardId) ? doneColumnOf(target) : null) ??
+    (wasDone ? doneColumnOf(target) : null) ??
     target.columns.find((column) => column.title === from.title) ??
     target.columns[0];
+  // A finished card keeps the day it was finished; one that lands in Done here is finished now.
+  const card =
+    destination !== doneColumnOf(target)
+      ? withoutDoneAt(found.card)
+      : wasDone
+        ? found.card
+        : { ...found.card, doneAt: at };
 
   const sourceCards = { ...source.cards };
   delete sourceCards[cardId];
@@ -231,7 +265,7 @@ function moveCardToBoard(workspace: Workspace, cardId: string, toBoardId: string
       if (board.id === target.id) {
         return {
           ...board,
-          cards: { ...board.cards, [cardId]: found.card },
+          cards: { ...board.cards, [cardId]: card },
           columns: board.columns.map((column) =>
             column === destination ? { ...column, cardIds: [...column.cardIds, cardId] } : column,
           ),
@@ -314,7 +348,7 @@ export function workspaceReducer(
     }
 
     case 'moveCardToBoard':
-      return moveCardToBoard(workspace, action.cardId, action.toBoardId);
+      return moveCardToBoard(workspace, action.cardId, action.toBoardId, action.at);
 
     case 'moveLabel': {
       const labels = moved(workspace.labels, action.activeId, action.overId);

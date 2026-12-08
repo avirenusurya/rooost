@@ -14,7 +14,8 @@ import { useOpenContextMenu } from '../board/contextMenu';
 import { dateKeyFromToday } from '../board/dates';
 import { dotColor, useLabels } from '../board/labels';
 import type { BoardAction } from '../board/reducer';
-import { BOARD_COLORS, doneColumnOf, type Board, type Card, type Workspace } from '../board/types';
+import { BOARD_COLORS, doneColumnOf, finishedOn, type Board, type Card, type Workspace } from '../board/types';
+import { useTodayKey } from '../board/useToday';
 import { BoardView } from './BoardView';
 import { CheckDot, CloseIcon, PencilIcon, PlusIcon } from './Icons';
 import { Menu, type MenuItem } from './Menu';
@@ -39,7 +40,7 @@ type BoardsPageProps = {
   composingIn: string | null;
   newColumnId: string | null;
   onCompose: (columnId: string | null) => void;
-  onAddCard: (columnId: string, title: string) => void;
+  onAddCard: (columnId: string, title: string, open: boolean) => void;
   onAddColumn: () => void;
   onOpenCard: (id: string) => void;
   onDeleteColumn: (id: string) => void;
@@ -187,21 +188,23 @@ export function BoardsPage({
     if (over && active.id !== over.id) onMoveBoard(String(active.id), String(over.id));
   };
 
+  const todayKey = useTodayKey();
   const stats = useMemo(() => {
     const doneColumn = doneColumnOf(board);
-    const today = dateKeyFromToday(0);
+    const today = todayKey;
     const week = dateKeyFromToday(7);
     const openCards = board.columns
       .filter((column) => column !== doneColumn)
       .flatMap((column) => column.cardIds.map((id) => board.cards[id]));
     return {
       total: Object.keys(board.cards).length,
-      done: doneColumn?.cardIds.length ?? 0,
+      hasDone: doneColumn !== null,
+      doneToday: (doneColumn?.cardIds ?? []).filter((id) => finishedOn(board.cards[id]) === today).length,
       open: openCards.length,
       overdue: openCards.filter((card) => card.due && card.due < today).length,
       soon: openCards.filter((card) => card.due && card.due >= today && card.due <= week).length,
     };
-  }, [board]);
+  }, [board, todayKey]);
 
   return (
     <div className="boards" data-accent={board.color}>
@@ -236,10 +239,10 @@ export function BoardsPage({
               onFocused={onTitleFocused}
               dispatch={dispatch}
             />
-            {stats.total > 0 && board.columns.length > 1 && (
+            {stats.total > 0 && stats.hasDone && (
               <span className="done-pill">
-                <CheckDot key={stats.done} size={16} />
-                {stats.done} of {stats.total} done
+                <CheckDot key={stats.doneToday} size={16} />
+                {stats.doneToday} done today
               </span>
             )}
           </div>

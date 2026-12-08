@@ -27,7 +27,16 @@ function RunningClock({ startedAt }: { startedAt: number }) {
   );
 }
 
-export const CardFace = memo(function CardFace({ card, isDone }: { card: Card; isDone: boolean }) {
+export const CardFace = memo(function CardFace({
+  card,
+  isDone,
+  note = null,
+}: {
+  card: Card;
+  isDone: boolean;
+  /** A short line such as when an older card was finished. */
+  note?: string | null;
+}) {
   const { tracked, runningCardId, startedAt, start, stop } = useTimerApi();
   const labels = useLabels().filter((label) => card.labelIds.includes(label.id));
   const doneItems = card.checklist.filter((item) => item.done).length;
@@ -40,7 +49,8 @@ export const CardFace = memo(function CardFace({ card, isDone }: { card: Card; i
     card.description !== '' ||
     seconds > 0 ||
     running ||
-    card.pinned;
+    card.pinned ||
+    note !== null;
 
   const control = (!isDone || running) && (
     <button
@@ -81,6 +91,7 @@ export const CardFace = memo(function CardFace({ card, isDone }: { card: Card; i
       </h3>
       {hasMeta && (
         <div className="card-meta">
+          {note && <span className="meta">{note}</span>}
           {running && startedAt !== null && <RunningClock startedAt={startedAt} />}
           {card.due && (
             <span className={late ? 'meta meta--late' : 'meta'}>
@@ -120,10 +131,11 @@ export const CardFace = memo(function CardFace({ card, isDone }: { card: Card; i
 type SortableCardProps = {
   card: Card;
   isDone: boolean;
+  note?: string | null;
   onOpen: (id: string) => void;
 };
 
-export function SortableCard({ card, isDone, onOpen }: SortableCardProps) {
+export function SortableCard({ card, isDone, note = null, onOpen }: SortableCardProps) {
   const openContextMenu = useOpenContextMenu();
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: card.id,
@@ -145,7 +157,7 @@ export function SortableCard({ card, isDone, onOpen }: SortableCardProps) {
         if (event.key === 'Enter' && !isDragging) onOpen(card.id);
       }}
     >
-      <CardFace card={card} isDone={isDone} />
+      <CardFace card={card} isDone={isDone} note={note} />
     </article>
   );
 }

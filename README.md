@@ -24,9 +24,10 @@ A calm Kanban board with a timer on every card.
 
 ## Boards
 
-Where you plan. Drag cards toward the finish line, and the last column turns into it.
+Where you plan. Drag cards toward the finish line: the Done column, which shows what you finished today. Earlier days live on the calendar.
 
 - **A timer on every card.** Press play and it keeps running while you use the rest of the app.
+- **Name it, then fill it in.** A new card opens straight away, ready for a deadline, tags and notes.
 - **Tags you name yourself,** in the colours you like.
 - **One board or several,** each with its own colour.
 - **Right-click anything worth clicking.** Move, tag, pin or time a card without opening it.

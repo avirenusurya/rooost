@@ -391,12 +391,15 @@ export default function App() {
 
   const openFound = openCardId ? findCard(workspace, openCardId) : null;
 
-  const addCard = (columnId: string, title: string) => {
+  /** `open` shows the new card's details straight away, to set its date, tags and notes. */
+  const addCard = (columnId: string, title: string, open: boolean) => {
+    const id = uid();
     boardDispatch({
       type: 'addCard',
       columnId,
+      at: Date.now(),
       card: {
-        id: uid(),
+        id,
         title,
         description: '',
         labelIds: [],
@@ -405,6 +408,10 @@ export default function App() {
         pinned: false,
       },
     });
+    if (open) {
+      setComposingIn(null);
+      setOpenCardId(id);
+    }
   };
 
   const addColumn = () => {
@@ -415,7 +422,7 @@ export default function App() {
 
   const deleteColumn = (id: string) => {
     const column = board.columns.find((item) => item.id === id);
-    if (column) {
+    if (column && column !== doneColumnOf(board)) {
       dispatchWithUndo(
         { type: 'board', boardId: board.id, action: { type: 'deleteColumn', id } },
         `Deleted “${column.title}”`,
@@ -446,7 +453,10 @@ export default function App() {
     const target = workspace.boards.find((item) => item.id === toBoardId);
     if (!target) return;
     setOpenCardId(null);
-    dispatchWithUndo({ type: 'moveCardToBoard', cardId, toBoardId }, `Moved to “${target.title}”`);
+    dispatchWithUndo(
+      { type: 'moveCardToBoard', cardId, toBoardId, at: Date.now() },
+      `Moved to “${target.title}”`,
+    );
   };
 
   const duplicateCard = (cardId: string) => {
@@ -457,7 +467,7 @@ export default function App() {
       {
         type: 'board',
         boardId: found.board.id,
-        action: { type: 'duplicateCard', sourceId: cardId, card: copyOfCard(found.card) },
+        action: { type: 'duplicateCard', sourceId: cardId, card: copyOfCard(found.card), at: Date.now() },
       },
       'Card duplicated',
     );
@@ -568,6 +578,7 @@ export default function App() {
                       cardId: card.id,
                       toColumnId: column.id,
                       index: column.cardIds.length,
+                      at: Date.now(),
                     },
                   }),
               })),
@@ -636,18 +647,20 @@ export default function App() {
 
   const columnMenu = (columnId: string, onRename: () => void): ContextItem[] => {
     const column = board.columns.find((item) => item.id === columnId);
-    const canClear = column !== undefined && column === doneColumnOf(board) && column.cardIds.length > 0;
+    const isDone = column !== undefined && column === doneColumnOf(board);
+    // The Done column can be cleared but not deleted, so its colour can't be lost by accident.
+    const dangerous: ContextItem[] = isDone
+      ? column.cardIds.length > 0
+        ? [{ type: 'item', label: 'Clear done cards', danger: true, onSelect: clearDone }]
+        : []
+      : [{ type: 'item', label: 'Delete column', danger: true, onSelect: () => deleteColumn(columnId) }];
     return [
       { type: 'item', label: 'Add card', onSelect: () => setComposingIn(columnId) },
       { type: 'item', label: 'Rename', onSelect: onRename },
       ...(column && canSortByDue(board, column)
         ? ([{ type: 'item', label: 'Sort by due date', onSelect: () => sortColumn(columnId) }] as ContextItem[])
         : []),
-      { type: 'divider' },
-      ...(canClear
-        ? ([{ type: 'item', label: 'Clear done cards', danger: true, onSelect: clearDone }] as ContextItem[])
-        : []),
-      { type: 'item', label: 'Delete column', danger: true, onSelect: () => deleteColumn(columnId) },
+      ...(dangerous.length > 0 ? ([{ type: 'divider' }, ...dangerous] as ContextItem[]) : []),
     ];
   };
 
@@ -917,6 +930,7 @@ export default function App() {
                     cardId: openFound.card.id,
                     toColumnId: columnId,
                     index: target.cardIds.length,
+                    at: Date.now(),
                   },
                 });
               }

@@ -1,5 +1,5 @@
 import { toDateKey } from './dates';
-import type { Session, Timer } from './types';
+import { doneColumnOf, finishedOn, type Board, type Card, type Session, type Timer } from './types';
 
 export const RUNNING_SESSION_ID = 'running';
 
@@ -70,6 +70,38 @@ export function secondsByLabel(
     }
   }
   return totals;
+}
+
+export type Finished = { board: Board; card: Card; day: string; approximate: boolean };
+
+/**
+ * Every card in a Done column, with the day it was finished. Cards finished before
+ * that was kept fall back to the last day they were tracked, marked approximate;
+ * ones never tracked have no day and are left out.
+ */
+export function finishedCards(boards: Board[], sessions: Session[]): Finished[] {
+  let lastTracked: Map<string, number> | null = null;
+  const finished: Finished[] = [];
+  for (const board of boards) {
+    for (const id of doneColumnOf(board)?.cardIds ?? []) {
+      const card = board.cards[id];
+      if (!card) continue;
+      const day = finishedOn(card);
+      if (day) {
+        finished.push({ board, card, day, approximate: false });
+        continue;
+      }
+      if (!lastTracked) {
+        lastTracked = new Map();
+        for (const session of sessions) {
+          lastTracked.set(session.cardId, Math.max(lastTracked.get(session.cardId) ?? 0, session.endedAt));
+        }
+      }
+      const at = lastTracked.get(card.id);
+      if (at !== undefined) finished.push({ board, card, day: toDateKey(new Date(at)), approximate: true });
+    }
+  }
+  return finished;
 }
 
 export type DayEntry = { session: Session; seconds: number };

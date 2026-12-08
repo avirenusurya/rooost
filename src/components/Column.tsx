@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   defaultAnimateLayoutChanges,
   SortableContext,
@@ -8,23 +8,34 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useOpenContextMenu } from '../board/contextMenu';
-import type { Card, Column as ColumnData } from '../board/types';
+import { formatFinished } from '../board/dates';
+import { finishedOn, type Card, type Column as ColumnData } from '../board/types';
 import { PlusIcon } from './Icons';
 import { Menu } from './Menu';
 import { SortableCard } from './TaskCard';
 
+const ADD_ANOTHER_KEY =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+
+// Keeps the cursor in the box, so a button press isn't mistaken for clicking away.
+const keepFocus = (event: MouseEvent) => event.preventDefault();
+
 const animateLayoutChanges: AnimateLayoutChanges = (args) =>
   defaultAnimateLayoutChanges({ ...args, wasDragging: true });
+
+/** The Done column's cards from before today, which it keeps out of sight unless asked. */
+type Earlier = { count: number; shown: boolean; today: string; onToggle: () => void };
 
 type ColumnProps = {
   column: ColumnData;
   cards: Card[];
   isDone: boolean;
+  earlier: Earlier | null;
   filtering: boolean;
   composing: boolean;
   isNew: boolean;
   onCompose: (columnId: string | null) => void;
-  onAddCard: (columnId: string, title: string) => void;
+  onAddCard: (columnId: string, title: string, open: boolean) => void;
   onOpenCard: (id: string) => void;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
@@ -49,19 +60,23 @@ function Composer({
   onSubmit,
   onClose,
 }: {
-  onSubmit: (title: string) => void;
+  /** `open` is true when the card was added on purpose, so its details open next. */
+  onSubmit: (title: string, open: boolean) => void;
   onClose: () => void;
 }) {
   const [value, setValue] = useState('');
+  // Read and cleared at once, so a blur that follows a submit can't add the card twice.
+  const typed = useRef('');
   const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     field.current?.focus();
   }, []);
 
-  const submit = () => {
-    const title = value.trim();
-    if (title) onSubmit(title);
+  const submit = (open: boolean) => {
+    const title = typed.current.trim();
+    typed.current = '';
+    if (title) onSubmit(title, open);
     setValue('');
     return Boolean(title);
   };
@@ -71,8 +86,7 @@ function Composer({
       className="composer"
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
-        field.current?.focus();
+        if (!submit(true)) field.current?.focus();
       }}
     >
       <textarea
@@ -81,25 +95,42 @@ function Composer({
         value={value}
         placeholder="What needs doing?"
         aria-label="New card title"
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => {
+          typed.current = event.target.value;
+          setValue(event.target.value);
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
-            submit();
+            // Ctrl or Cmd + Enter adds the card and keeps the box open for the next one.
+            submit(!(event.ctrlKey || event.metaKey));
           }
           if (event.key === 'Escape') onClose();
         }}
         onBlur={(event) => {
           if (event.relatedTarget?.closest('.composer')) return;
-          submit();
+          // Clicking away still keeps what was typed, without a window popping up.
+          submit(false);
           onClose();
         }}
       />
       <div className="composer-row">
-        <button type="submit" className="btn btn--dark btn--small">
+        <button type="submit" className="btn btn--dark btn--small" onMouseDown={keepFocus}>
           Add card
         </button>
-        <button type="button" className="btn btn--plain btn--small" onClick={onClose}>
+        <button
+          type="button"
+          className="btn btn--plain btn--small"
+          title={`Add this card and type the next one (${ADD_ANOTHER_KEY} + Enter)`}
+          onMouseDown={keepFocus}
+          onClick={() => {
+            submit(false);
+            field.current?.focus();
+          }}
+        >
+          Add another
+        </button>
+        <button type="button" className="btn btn--plain btn--small" onMouseDown={keepFocus} onClick={onClose}>
           Cancel
         </button>
       </div>
@@ -111,6 +142,7 @@ export function Column({
   column,
   cards,
   isDone,
+  earlier,
   filtering,
   composing,
   isNew,
@@ -158,7 +190,9 @@ export function Column({
   const emptyText = filtering
     ? 'No matching cards'
     : isDone
-      ? 'Finished work lands here'
+      ? earlier?.count
+        ? 'Nothing finished yet today'
+        : 'Finished work lands here'
       : 'Drag a card here or add one';
 
   return (
@@ -214,27 +248,45 @@ export function Column({
           items={[
             { label: 'Rename', onSelect: () => setEditing(true) },
             ...(canSort ? [{ label: 'Sort by due date', onSelect: () => onSort(column.id) }] : []),
-            ...(isDone && column.cardIds.length > 0
-              ? [{ label: 'Clear done cards', danger: true, onSelect: onClearDone }]
-              : []),
-            { label: 'Delete column', danger: true, onSelect: () => onDelete(column.id) },
+            // Done can be cleared but not deleted, so its colour can't be lost by accident.
+            ...(isDone
+              ? column.cardIds.length > 0
+                ? [{ label: 'Clear done cards', danger: true, onSelect: onClearDone }]
+                : []
+              : [{ label: 'Delete column', danger: true, onSelect: () => onDelete(column.id) }]),
           ]}
         />
       </header>
 
       <SortableContext items={cards.map((card) => card.id)} strategy={verticalListSortingStrategy}>
         <div className="column-list">
-          {cards.map((card) => (
-            <SortableCard key={card.id} card={card} isDone={isDone} onOpen={onOpenCard} />
-          ))}
+          {cards.map((card) => {
+            // With earlier days showing, those cards say when they were finished.
+            const day = finishedOn(card);
+            const note = earlier?.shown && day !== earlier.today ? formatFinished(day) : null;
+            return <SortableCard key={card.id} card={card} isDone={isDone} note={note} onOpen={onOpenCard} />;
+          })}
           {cards.length === 0 && !composing && <EmptyColumn text={emptyText} />}
         </div>
       </SortableContext>
 
+      {earlier && earlier.count > 0 && (
+        <button
+          type="button"
+          className="column-earlier"
+          aria-expanded={earlier.shown}
+          onClick={earlier.onToggle}
+        >
+          {earlier.shown
+            ? 'Hide earlier days'
+            : `${earlier.count} finished on earlier days`}
+        </button>
+      )}
+
       <footer className="column-foot">
         {composing ? (
           <Composer
-            onSubmit={(title) => onAddCard(column.id, title)}
+            onSubmit={(title, open) => onAddCard(column.id, title, open)}
             onClose={() => onCompose(null)}
           />
         ) : (

@@ -1,3 +1,4 @@
+import { toDateKey } from './dates';
 import { DEFAULT_LABELS } from './labels';
 
 export type LabelColor = 'yellow' | 'orange' | 'red' | 'pink' | 'purple' | 'blue' | 'teal' | 'green';
@@ -19,9 +20,17 @@ export type Card = {
   due: string | null;
   checklist: ChecklistItem[];
   pinned: boolean;
+  /** When the card last reached the Done column. Missing on cards finished before this was kept. */
+  doneAt?: number;
 };
 
-export type Column = { id: string; title: string; cardIds: string[] };
+export type Column = {
+  id: string;
+  title: string;
+  cardIds: string[];
+  /** Marks the finish line, so it stays the Done column wherever it sits or whatever it's called. */
+  done?: boolean;
+};
 
 export type Board = {
   id: string;
@@ -78,6 +87,7 @@ export function createBoard(title = 'My board'): Board {
       id: uid(),
       title: name,
       cardIds: [],
+      ...(name === 'Done' ? { done: true } : {}),
     })),
   };
 }
@@ -87,9 +97,37 @@ export function createWorkspace(): Workspace {
   return { labels: DEFAULT_LABELS, boards: [board], activeBoardId: board.id, sessions: [], timer: null };
 }
 
-/** The last column is the finish line, once a board has more than one. */
+/**
+ * The column marked as the finish line. Boards saved before columns carried the
+ * mark use their last column, once they have more than one, as they always did.
+ */
 export function doneColumnOf(board: Board): Column | null {
-  return board.columns.length > 1 ? board.columns[board.columns.length - 1] : null;
+  return (
+    board.columns.find((column) => column.done) ??
+    (board.columns.length > 1 ? board.columns[board.columns.length - 1] : null)
+  );
+}
+
+/** Writes the mark onto older boards, so moving their columns around can't change which one is Done. */
+export function withDoneColumn(board: Board): Board {
+  const done = doneColumnOf(board);
+  if (!done || done.done) return board;
+  return {
+    ...board,
+    columns: board.columns.map((column) => (column === done ? { ...column, done: true } : column)),
+  };
+}
+
+/** The local day a card reached Done, YYYY-MM-DD, or null if it isn't known. */
+export function finishedOn(card: Card): string | null {
+  return card.doneAt === undefined ? null : toDateKey(new Date(card.doneAt));
+}
+
+export function withoutDoneAt(card: Card): Card {
+  if (card.doneAt === undefined) return card;
+  const rest = { ...card };
+  delete rest.doneAt;
+  return rest;
 }
 
 export function isCardDone(board: Board, cardId: string): boolean {
@@ -110,13 +148,13 @@ export function canSortByDue(board: Board, column: Column): boolean {
 
 /** A card to do again: same details, nothing ticked off and no tracked time. */
 export function copyOfCard(card: Card): Card {
-  return {
+  return withoutDoneAt({
     ...card,
     id: uid(),
     title: `${card.title} (copy)`,
     pinned: false,
     checklist: card.checklist.map((item) => ({ ...item, id: uid(), done: false })),
-  };
+  });
 }
 
 export function activePins(workspace: Workspace) {

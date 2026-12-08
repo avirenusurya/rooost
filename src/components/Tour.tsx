@@ -24,7 +24,7 @@ function stepsFor(returning: boolean): Step[] {
       target: '.column:first-child article.card',
       view: 'boards',
       title: 'Cards are your tasks',
-      text: 'Drag one to the right as it moves along. The last column is the finish line.',
+      text: 'Drag one to the right as it moves along. Done is the finish line, and it shows what you finished today.',
     },
     {
       target: '.column:first-child article.card .card-play',

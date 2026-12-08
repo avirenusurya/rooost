@@ -30,6 +30,14 @@ export function formatDue(key: string): string {
   return (date.getFullYear() === today.getFullYear() ? dueThisYear : dueOtherYear).format(date);
 }
 
+/** "Finished yesterday", "Finished Dec 5", or "Finished earlier" when the day isn't known. */
+export function formatFinished(key: string | null): string {
+  if (key === null) return 'Finished earlier';
+  if (key === dateKeyFromToday(0)) return 'Finished today';
+  if (key === dateKeyFromToday(-1)) return 'Finished yesterday';
+  return `Finished ${formatDue(key)}`;
+}
+
 export function isOverdue(key: string): boolean {
   return key < dateKeyFromToday(0);
 }

@@ -27,7 +27,15 @@ import {
   sortableKeyboardCoordinates,
 } from '@dnd-kit/sortable';
 import type { BoardAction } from '../board/reducer';
-import { canSortByDue, type Board, type Card } from '../board/types';
+import {
+  canSortByDue,
+  doneColumnOf,
+  finishedOn,
+  type Board,
+  type Card,
+  type Column as ColumnData,
+} from '../board/types';
+import { useTodayKey } from '../board/useToday';
 import { Column } from './Column';
 import { CardFace } from './TaskCard';
 
@@ -53,7 +61,7 @@ type BoardViewProps = {
   composingIn: string | null;
   newColumnId: string | null;
   onCompose: (columnId: string | null) => void;
-  onAddCard: (columnId: string, title: string) => void;
+  onAddCard: (columnId: string, title: string, open: boolean) => void;
   onOpenCard: (id: string) => void;
   onDeleteColumn: (id: string) => void;
   onSortColumn: (id: string) => void;
@@ -77,6 +85,8 @@ export function BoardView({
   pauseSaving,
 }: BoardViewProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const today = useTodayKey();
   const snapshot = useRef<Board | null>(null);
   const lastOverId = useRef<UniqueIdentifier | null>(null);
   const recentlyMoved = useRef(false);
@@ -95,7 +105,7 @@ export function BoardView({
   );
 
   const columnIds = useMemo(() => board.columns.map((column) => column.id), [board.columns]);
-  const doneColumnId = board.columns.length > 1 ? board.columns[board.columns.length - 1].id : null;
+  const doneColumnId = doneColumnOf(board)?.id ?? null;
 
   const findColumn = useCallback(
     (id: UniqueIdentifier) =>
@@ -104,9 +114,20 @@ export function BoardView({
     [board.columns],
   );
 
-  const visibleCards = useCallback(
-    (cardIds: string[]) => cardIds.map((id) => board.cards[id]).filter(isVisible),
+  const matchingCards = useCallback(
+    (column: ColumnData) => column.cardIds.map((id) => board.cards[id]).filter(isVisible),
     [board.cards, isVisible],
+  );
+
+  // Done shows what was finished today. Earlier days are on the calendar, or one click away here.
+  const visibleCards = useCallback(
+    (column: ColumnData) => {
+      const cards = matchingCards(column);
+      return column.id !== doneColumnId || showEarlier
+        ? cards
+        : cards.filter((card) => finishedOn(card) === today);
+    },
+    [matchingCards, doneColumnId, showEarlier, today],
   );
 
   useEffect(() => {
@@ -133,7 +154,7 @@ export function BoardView({
       if (overId !== null) {
         const column = board.columns.find((item) => item.id === overId);
         if (column) {
-          const visibleIds = visibleCards(column.cardIds).map((card) => card.id);
+          const visibleIds = visibleCards(column).map((card) => card.id);
           if (visibleIds.length > 0) {
             overId =
               closestCenter({
@@ -172,7 +193,7 @@ export function BoardView({
     const index = overIndex >= 0 ? overIndex + (isBelow ? 1 : 0) : to.cardIds.length;
 
     recentlyMoved.current = true;
-    dispatch({ type: 'moveCard', cardId: String(active.id), toColumnId: to.id, index });
+    dispatch({ type: 'moveCard', cardId: String(active.id), toColumnId: to.id, index, at: Date.now() });
   };
 
   const finishDrag = () => {
@@ -194,6 +215,7 @@ export function BoardView({
             cardId: String(active.id),
             toColumnId: column.id,
             index: overIndex,
+            at: Date.now(),
           });
         }
       }
@@ -239,25 +261,38 @@ export function BoardView({
     >
       <SortableContext items={columnIds} strategy={horizontalListSortingStrategy}>
         <main className="board">
-          {board.columns.map((column) => (
-            <Column
-              key={column.id}
-              column={column}
-              cards={visibleCards(column.cardIds)}
-              isDone={column.id === doneColumnId}
-              filtering={filtering}
-              composing={composingIn === column.id}
-              isNew={newColumnId === column.id}
-              onCompose={onCompose}
-              onAddCard={onAddCard}
-              onOpenCard={onOpenCard}
-              onRename={(id, title) => dispatch({ type: 'renameColumn', id, title })}
-              onDelete={onDeleteColumn}
-              canSort={canSortByDue(board, column)}
-              onSort={onSortColumn}
-              onClearDone={onClearDone}
-            />
-          ))}
+          {board.columns.map((column) => {
+            const isDone = column.id === doneColumnId;
+            return (
+              <Column
+                key={column.id}
+                column={column}
+                cards={visibleCards(column)}
+                isDone={isDone}
+                earlier={
+                  isDone
+                    ? {
+                        count: matchingCards(column).filter((card) => finishedOn(card) !== today).length,
+                        shown: showEarlier,
+                        today,
+                        onToggle: () => setShowEarlier((shown) => !shown),
+                      }
+                    : null
+                }
+                filtering={filtering}
+                composing={composingIn === column.id}
+                isNew={newColumnId === column.id}
+                onCompose={onCompose}
+                onAddCard={onAddCard}
+                onOpenCard={onOpenCard}
+                onRename={(id, title) => dispatch({ type: 'renameColumn', id, title })}
+                onDelete={onDeleteColumn}
+                canSort={canSortByDue(board, column)}
+                onSort={onSortColumn}
+                onClearDone={onClearDone}
+              />
+            );
+          })}
         </main>
       </SortableContext>
 
@@ -275,11 +310,11 @@ export function BoardView({
               <header className="column-head">
                 <h2 className="column-title">
                   <span className="column-name">{activeColumn.title}</span>
-                  <span className="column-count">{visibleCards(activeColumn.cardIds).length}</span>
+                  <span className="column-count">{visibleCards(activeColumn).length}</span>
                 </h2>
               </header>
               <div className="column-list">
-                {visibleCards(activeColumn.cardIds).map((card) => (
+                {visibleCards(activeColumn).map((card) => (
                   <div key={card.id} className="card">
                     <CardFace card={card} isDone={activeColumn.id === doneColumnId} />
                   </div>

@@ -17,6 +17,8 @@ type SampleCard = {
   due?: number;
   pinned?: boolean;
   checklist?: [string, boolean][];
+  /** Days since it was finished, for cards in Done. */
+  finished?: number;
   /** How often this card gets worked on. Quick chores stay near zero. */
   effort?: number;
 };
@@ -70,8 +72,8 @@ const SAMPLE: SampleBoard[] = [
       {
         title: 'Done',
         cards: [
-          { title: 'Order 200 kraft boxes', labels: ['errand'], effort: 0.4 },
-          { title: 'Write the shop’s about page', labels: ['writing'], effort: 3 },
+          { title: 'Order 200 kraft boxes', labels: ['errand'], finished: 0, effort: 0.4 },
+          { title: 'Write the shop’s about page', labels: ['writing'], finished: 2, effort: 3 },
         ],
       },
     ],
@@ -95,11 +97,17 @@ const SAMPLE: SampleBoard[] = [
       },
       {
         title: 'Done',
-        cards: [{ title: 'Donate the old bookshelves', labels: ['errand'], effort: 0.1 }],
+        cards: [{ title: 'Donate the old bookshelves', labels: ['errand'], finished: 0, effort: 0.1 }],
       },
     ],
   },
 ];
+
+function finishedDaysAgo(days: number): number {
+  if (days === 0) return Date.now();
+  const today = new Date();
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate() - days, 17).getTime();
+}
 
 function randomSource(seed: number) {
   return () => {
@@ -168,9 +176,10 @@ export function createSampleWorkspace(): Workspace {
   const efforts = new Map<string, number>();
   const boards = SAMPLE.map((sample): Board => {
     const cards: Record<string, Card> = {};
-    const columns: Column[] = sample.columns.map((column) => ({
+    const columns: Column[] = sample.columns.map((column, index) => ({
       id: uid(),
       title: column.title,
+      ...(index === sample.columns.length - 1 ? { done: true } : {}),
       cardIds: column.cards.map((seed) => {
         const id = uid();
         efforts.set(id, seed.effort ?? 1);
@@ -182,6 +191,7 @@ export function createSampleWorkspace(): Workspace {
           due: seed.due === undefined ? null : dateKeyFromToday(seed.due),
           checklist: (seed.checklist ?? []).map(([text, done]) => ({ id: uid(), text, done })),
           pinned: seed.pinned ?? false,
+          ...(seed.finished === undefined ? {} : { doneAt: finishedDaysAgo(seed.finished) }),
         };
         return id;
       }),
