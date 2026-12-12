@@ -301,7 +301,7 @@ export function useCloudSync({ workspace, applyRemote, paused, enabled }: CloudS
         adoptRemote(me.id, current.remote, current.version);
         setStatus('synced');
       } else if (action === 'merge') {
-        const merged = mergeImport(current.remote, local.boards, local.sessions, local.labels).workspace;
+        const merged = mergeImport(current.remote, local).workspace;
         version.current = current.version;
         dirty.current = true;
         applyRemote({ ...merged, timer: local.timer ?? merged.timer });

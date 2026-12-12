@@ -12,8 +12,10 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { ContextMenuContext, type MenuTarget } from './board/contextMenu';
-import { formatClock } from './board/dates';
+import { formatClock, formatDuration } from './board/dates';
+import { carryOver, goalProgress, goalsOfYear, MAX_CARD_GOALS } from './board/goals';
 import { dotColor, LabelsContext } from './board/labels';
+import { MAX_CARD_SKILLS, readGamify, SkillIndex, SkillsContext, writeGamify, type SkillsApi } from './board/skills';
 import type { BoardAction } from './board/reducer';
 import { localRepository } from './board/repository';
 import { createSampleWorkspace } from './board/sample';
@@ -31,18 +33,31 @@ import {
   uid,
   type Board,
   type Card,
+  type Goal,
+  type Habit,
   type Timer,
 } from './board/types';
+import { useCelebrations } from './board/useCelebrations';
+import { computeXp } from './board/xp';
 import { useCloudSync } from './board/useCloudSync';
 import { useWorkspace } from './board/useWorkspace';
 import { AccountButton } from './components/AccountButton';
 import { BoardsPage } from './components/BoardsPage';
 import { CardSheet } from './components/CardSheet';
+import { Celebrations } from './components/Celebrations';
+import { GoalDetail } from './components/GoalDetail';
+import { GoalDialog } from './components/GoalDialog';
+import { SkillManager } from './components/SkillManager';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ContextMenu, type ContextItem } from './components/ContextMenu';
 import { CloseIcon, MoonIcon, PlusIcon, SearchIcon, StopIcon, SunIcon } from './components/Icons';
 import { SignInDialog } from './components/SignInDialog';
 import { StaleTimerDialog } from './components/StaleTimerDialog';
+import { LogTimeDialog, type LogTimeStart } from './components/LogTimeDialog';
+import { HabitDialog } from './components/HabitDialog';
+import { RestDaysDialog } from './components/ConsistencyPanel';
+import { activeHabits, MAX_HABITS, type STARTER_HABITS } from './board/habits';
+import { useAway } from './board/useAway';
 import { TagManager } from './components/TagManager';
 import { Tour, type TourView } from './components/Tour';
 import { YouPage } from './components/YouPage';
@@ -198,7 +213,9 @@ function TimerPill({
 export default function App() {
   const {
     workspace,
+    generation,
     dispatch,
+    dispatchQuiet,
     dispatchWithUndo,
     toast,
     undo,
@@ -234,6 +251,14 @@ export default function App() {
   const [boardToDelete, setBoardToDelete] = useState<Board | null>(null);
   const [touring, setTouring] = useState(false);
   const [editingTags, setEditingTags] = useState(false);
+  const [editingSkills, setEditingSkills] = useState(false);
+  const [logTime, setLogTime] = useState<LogTimeStart | null>(null);
+  const [habitEditor, setHabitEditor] = useState<{ habit: Habit | null; starter?: (typeof STARTER_HABITS)[number] } | null>(null);
+  const [editingRest, setEditingRest] = useState(false);
+  /** null: closed. 'new': a new goal. Otherwise the goal being edited. */
+  const [goalEditor, setGoalEditor] = useState<Goal | 'new' | null>(null);
+  const [openGoalId, setOpenGoalId] = useState<string | null>(null);
+  const [gamify, setGamify] = useState(readGamify);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [showingSample, setShowingSample] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: MenuTarget } | null>(null);
@@ -242,6 +267,7 @@ export default function App() {
   const tourChecked = useRef(false);
 
   const staleAt = workspace?.timer ? workspace.timer.checkedAt + STALE_AFTER_MS : null;
+  const [awayFrom, clearAway] = useAway(workspace?.timer?.startedAt ?? null, workspace !== null && !showingSample);
   const timerIsStale = useIsPast(staleAt);
 
   const board =
@@ -377,7 +403,33 @@ export default function App() {
     [tracked, timer, dispatch, stopTimer, discardTimer],
   );
 
-  if (!workspace || !board) {
+  const skills = workspace?.skills;
+  const xp = useMemo(
+    () => (workspace ? computeXp(workspace) : null),
+    // XP depends only on these; the open board or a running timer doesn't change it.
+    [workspace?.boards, workspace?.sessions, workspace?.skills, workspace?.finishedArchive],
+  );
+  const skillsApi: SkillsApi = useMemo(
+    () => ({ skills: skills ?? [], index: new SkillIndex(skills ?? []), gamify }),
+    [skills, gamify],
+  );
+  const celebrations = useCelebrations({
+    workspace,
+    xp,
+    generation,
+    paused: savingPaused,
+    gamify,
+    dispatchQuiet,
+  });
+
+  const toggleGamify = useCallback(() => {
+    setGamify((current) => {
+      writeGamify(!current);
+      return !current;
+    });
+  }, []);
+
+  if (!workspace || !board || !xp) {
     return (
       <div className="app" aria-busy="true">
         <main className="board board--loading">
@@ -519,7 +571,7 @@ export default function App() {
       notify(result.error);
       return;
     }
-    const merged = mergeImport(workspace, result.boards, result.sessions, result.labels);
+    const merged = mergeImport(workspace, result);
     clearFilters();
     setComposingIn(null);
     setNewColumnId(null);
@@ -527,6 +579,38 @@ export default function App() {
     dispatchWithUndo(
       { type: 'replaceAll', workspace: merged.workspace },
       `Added ${boardsText} and ${merged.sessionCount} tracked ${merged.sessionCount === 1 ? 'session' : 'sessions'}`,
+    );
+  };
+
+  // Linked cards count toward any goal except XP ones, which count skills only.
+  const linkableGoals = goalsOfYear(workspace.goals, new Date().getFullYear()).filter((goal) => goal.metric !== 'xp');
+
+  const openGoal = openGoalId ? workspace.goals.find((goal) => goal.id === openGoalId) : undefined;
+  const cardExists = (id: string) => findCard(workspace, id) !== null;
+
+  const saveGoal = (goal: Goal) => {
+    if (workspace.goals.some((item) => item.id === goal.id)) {
+      const { id, ...patch } = goal;
+      dispatch({ type: 'updateGoal', id, patch });
+    } else {
+      dispatch({ type: 'addGoal', goal });
+    }
+    setGoalEditor(null);
+  };
+
+  const deleteGoal = (id: string) => {
+    const goal = workspace.goals.find((item) => item.id === id);
+    setGoalEditor(null);
+    setOpenGoalId(null);
+    dispatchWithUndo({ type: 'deleteGoal', id }, `Deleted “${goal?.title ?? 'goal'}”`);
+  };
+
+  const carryGoalsOver = (fromYear: number) => {
+    const copies = carryOver(workspace.goals, fromYear);
+    if (copies.goals.length === 0) return;
+    dispatchWithUndo(
+      { type: 'carryOverGoals', goals: copies.goals, relink: copies.relink },
+      `Carried over ${copies.goals.length} ${copies.goals.length === 1 ? 'goal' : 'goals'}`,
     );
   };
 
@@ -552,6 +636,7 @@ export default function App() {
           : ([
               { type: 'item', label: 'Start timer', onSelect: () => timerApi.start(card.id) },
             ] as ContextItem[])),
+      { type: 'item', label: 'Log time…', onSelect: () => setLogTime({ mode: 'new', cardId: card.id }) },
       ...(card.due && !done
         ? ([
             {
@@ -630,6 +715,75 @@ export default function App() {
           { type: 'item', label: 'Edit tags', onSelect: () => setEditingTags(true) },
         ],
       },
+      {
+        type: 'sub',
+        label: 'Skills',
+        items: [
+          ...workspace.skills
+            .filter((skill) => !skill.archived || card.skillIds?.includes(skill.id))
+            .map((skill) => {
+              const own = card.skillIds ?? [];
+              const on = own.includes(skill.id);
+              return {
+                type: 'item' as const,
+                label: `${skill.icon ? `${skill.icon} ` : ''}${skill.name}`,
+                dot: skill.icon ? undefined : dotColor(skill.color),
+                checked: on,
+                keepOpen: true,
+                onSelect: () => {
+                  if (!on && own.length >= MAX_CARD_SKILLS) {
+                    notify(`A card can have up to ${MAX_CARD_SKILLS} skills`);
+                    return;
+                  }
+                  dispatch({
+                    type: 'board',
+                    boardId: owner.id,
+                    action: {
+                      type: 'updateCard',
+                      id: card.id,
+                      patch: { skillIds: on ? own.filter((id) => id !== skill.id) : [...own, skill.id] },
+                    },
+                  });
+                },
+              };
+            }),
+          ...(workspace.skills.length > 0 ? ([{ type: 'divider' }] as ContextItem[]) : []),
+          { type: 'item', label: workspace.skills.length > 0 ? 'Edit skills' : 'Set up skills', onSelect: () => setEditingSkills(true) },
+        ],
+      },
+      ...(linkableGoals.length > 0
+        ? ([
+            {
+              type: 'sub',
+              label: 'Counts toward',
+              items: linkableGoals.map((goal) => {
+                const own = card.goalIds ?? [];
+                const on = own.includes(goal.id);
+                return {
+                  type: 'item' as const,
+                  label: goal.title,
+                  checked: on,
+                  keepOpen: true,
+                  onSelect: () => {
+                    if (!on && own.length >= MAX_CARD_GOALS) {
+                      notify(`A card can count toward up to ${MAX_CARD_GOALS} goals`);
+                      return;
+                    }
+                    dispatch({
+                      type: 'board',
+                      boardId: owner.id,
+                      action: {
+                        type: 'updateCard',
+                        id: card.id,
+                        patch: { goalIds: on ? own.filter((id) => id !== goal.id) : [...own, goal.id] },
+                      },
+                    });
+                  },
+                };
+              }),
+            },
+          ] as ContextItem[])
+        : []),
       { type: 'item', label: 'Duplicate', onSelect: () => duplicateCard(card.id) },
       { type: 'divider' },
       {
@@ -711,6 +865,7 @@ export default function App() {
         : boardMenu(contextMenu.target.id);
 
   const isStale = Boolean(timer && !touring && timerIsStale);
+  const isAway = Boolean(timer && !touring && awayFrom !== null && awayFrom > timer.startedAt);
 
   const timerPill = timer && !touring && (
     <TimerPill
@@ -731,6 +886,7 @@ export default function App() {
   return (
     <TimerContext.Provider value={timerApi}>
       <LabelsContext.Provider value={workspace.labels}>
+      <SkillsContext.Provider value={skillsApi}>
       <ContextMenuContext.Provider value={openContextMenu}>
       <div className={touring ? 'app is-touring' : 'app'}>
         <nav className="nav" aria-label="Main">
@@ -855,6 +1011,8 @@ export default function App() {
                 pauseSaving={pauseSaving}
                 menuItems={[
                   { label: 'Edit tags', onSelect: () => setEditingTags(true) },
+                  { label: 'Skills', onSelect: () => setEditingSkills(true) },
+                  { label: 'Log time', onSelect: () => setLogTime({ mode: 'new' }) },
                   ...(showingSample
                     ? []
                     : [
@@ -881,6 +1039,28 @@ export default function App() {
                 onOpenCard={setOpenCardId}
                 onTogglePin={togglePin}
                 onDeleteSession={(id) => dispatchWithUndo({ type: 'deleteSession', id }, 'Time log deleted')}
+                xp={xp}
+                gamify={gamify}
+                onOpenSkills={() => setEditingSkills(true)}
+                onNewGoal={() => setGoalEditor('new')}
+                onOpenGoal={setOpenGoalId}
+                onCarryOver={carryGoalsOver}
+                onLogTime={(day) => setLogTime({ mode: 'new', day })}
+                onEditSession={(session) => setLogTime({ mode: 'edit', session })}
+                onAddCheckIn={(habitId, day, value) =>
+                  dispatch({ type: 'addCheckIn', checkIn: { id: uid(), habitId, day, value, at: Date.now() } })
+                }
+                onRemoveCheckIns={(ids) => dispatch({ type: 'removeCheckIns', ids })}
+                onNewHabit={(starter) => setHabitEditor({ habit: null, starter })}
+                onEditHabit={(habit) => setHabitEditor({ habit })}
+                onRestoreHabit={(habit) => {
+                  if (activeHabits(workspace.habits).length >= MAX_HABITS) {
+                    notify(`Up to ${MAX_HABITS} habits. Archive one first.`);
+                    return;
+                  }
+                  dispatch({ type: 'updateHabit', id: habit.id, patch: { archived: false } });
+                }}
+                onEditRest={() => setEditingRest(true)}
               />
               </WhenShown>
             </div>
@@ -937,6 +1117,8 @@ export default function App() {
             }}
             onTogglePin={() => togglePin(openFound.card.id)}
             onEditTags={() => setEditingTags(true)}
+            onEditSkills={() => setEditingSkills(true)}
+            goals={linkableGoals}
             onDelete={() => {
               setOpenCardId(null);
               dispatchWithUndo(
@@ -968,6 +1150,62 @@ export default function App() {
             }}
             onMove={(activeId, overId) => dispatch({ type: 'moveLabel', activeId, overId })}
             onClose={() => setEditingTags(false)}
+          />
+        )}
+
+        {editingSkills && (
+          <SkillManager
+            skills={workspace.skills}
+            labels={workspace.labels}
+            xpBySkill={xp.bySkill}
+            board={board}
+            gamify={gamify}
+            onAdd={(skill) => dispatch({ type: 'addSkill', skill })}
+            onUpdate={(id, patch) => dispatch({ type: 'updateSkill', id, patch })}
+            onDelete={(id) => {
+              const skill = workspace.skills.find((item) => item.id === id);
+              dispatchWithUndo({ type: 'deleteSkill', id }, `Deleted “${skill?.name ?? 'skill'}”`);
+            }}
+            onMove={(activeId, overId) => dispatch({ type: 'moveSkill', activeId, overId })}
+            onSetDefaults={(skillIds) => boardDispatch({ type: 'setDefaultSkills', skillIds })}
+            onToggleGamify={toggleGamify}
+            onClose={() => setEditingSkills(false)}
+          />
+        )}
+
+        {openGoal && !goalEditor && (
+          <GoalDetail
+            key={openGoal.id}
+            goal={openGoal}
+            progress={goalProgress(openGoal, xp.events, workspace, Date.now())}
+            onEdit={() => setGoalEditor(openGoal)}
+            onOpenCard={(id) => {
+              setOpenGoalId(null);
+              setOpenCardId(id);
+            }}
+            cardExists={cardExists}
+            onAddEntry={(entry) => dispatch({ type: 'addGoalEntry', goalId: openGoal.id, entry })}
+            onDeleteEntry={(entryId) =>
+              dispatchWithUndo({ type: 'deleteGoalEntry', goalId: openGoal.id, entryId }, 'Entry deleted')
+            }
+            onClose={() => setOpenGoalId(null)}
+          />
+        )}
+
+        {goalEditor && (
+          <GoalDialog
+            key={goalEditor === 'new' ? 'new' : goalEditor.id}
+            goal={goalEditor === 'new' ? null : goalEditor}
+            labels={workspace.labels}
+            skills={workspace.skills}
+            gamify={gamify}
+            onSave={saveGoal}
+            onArchive={(id, archived) => {
+              dispatch({ type: 'updateGoal', id, patch: { archived } });
+              setGoalEditor(null);
+            }}
+            onDelete={deleteGoal}
+            onClose={() => setGoalEditor(null)}
           />
         )}
 
@@ -1006,14 +1244,77 @@ export default function App() {
           </ConfirmDialog>
         )}
 
-        {isStale && timer && (
+        {(isStale || isAway) && timer && (
           <StaleTimerDialog
-            key={timer.checkedAt}
+            key={`${timer.checkedAt}-${isAway ? awayFrom : ''}`}
             timer={timer}
-            onKeepGoing={() => dispatch({ type: 'keepTimer', at: Date.now() })}
-            onSave={(seconds) =>
-              dispatch({ type: 'stopTimer', sessionId: uid(), at: Date.now(), seconds })
-            }
+            awayFrom={isAway ? (awayFrom ?? undefined) : undefined}
+            onKeepGoing={() => {
+              clearAway();
+              dispatch({ type: 'keepTimer', at: Date.now() });
+            }}
+            onSave={(seconds) => {
+              clearAway();
+              dispatch({ type: 'stopTimer', sessionId: uid(), at: Date.now(), seconds });
+            }}
+          />
+        )}
+
+        {logTime && (
+          <LogTimeDialog
+            workspace={workspace}
+            start={logTime}
+            onClose={() => setLogTime(null)}
+            onAdd={(session) => {
+              setLogTime(null);
+              dispatchWithUndo({ type: 'addSession', session }, `Logged ${formatDuration(session.seconds)}`);
+            }}
+            onUpdate={(id, patch) => {
+              setLogTime(null);
+              dispatchWithUndo({ type: 'updateSession', id, patch }, 'Time updated');
+            }}
+            onDelete={(id) => {
+              setLogTime(null);
+              dispatchWithUndo({ type: 'deleteSession', id }, 'Time log deleted');
+            }}
+          />
+        )}
+
+        {habitEditor && (
+          <HabitDialog
+            habit={habitEditor.habit}
+            starter={habitEditor.starter}
+            habits={workspace.habits}
+            skills={workspace.skills}
+            onClose={() => setHabitEditor(null)}
+            onSave={(habit) => {
+              const exists = workspace.habits.some((item) => item.id === habit.id);
+              if (!exists && activeHabits(workspace.habits).length >= MAX_HABITS) {
+                notify(`Up to ${MAX_HABITS} habits. Archive one first.`);
+                return;
+              }
+              setHabitEditor(null);
+              dispatch(exists ? { type: 'updateHabit', id: habit.id, patch: habit } : { type: 'addHabit', habit });
+            }}
+            onArchive={(habit) => {
+              setHabitEditor(null);
+              dispatchWithUndo({ type: 'updateHabit', id: habit.id, patch: { archived: true } }, `Archived ${habit.name}`);
+            }}
+            onDelete={(habit) => {
+              setHabitEditor(null);
+              dispatchWithUndo({ type: 'deleteHabit', id: habit.id }, `Deleted ${habit.name}`);
+            }}
+          />
+        )}
+
+        {editingRest && (
+          <RestDaysDialog
+            rest={workspace.rest}
+            onClose={() => setEditingRest(false)}
+            onSave={(rest) => {
+              setEditingRest(false);
+              dispatch({ type: 'setRest', rest });
+            }}
           />
         )}
 
@@ -1062,6 +1363,12 @@ export default function App() {
           />
         )}
 
+        <Celebrations
+          floater={touring ? null : celebrations.floater}
+          celebration={touring ? null : celebrations.celebration}
+          onDismiss={celebrations.dismissCelebration}
+        />
+
         {toast && (
           <div className="toast" role="status">
             <span>{toast.message}</span>
@@ -1078,6 +1385,7 @@ export default function App() {
         )}
       </div>
       </ContextMenuContext.Provider>
+      </SkillsContext.Provider>
       </LabelsContext.Provider>
     </TimerContext.Provider>
   );

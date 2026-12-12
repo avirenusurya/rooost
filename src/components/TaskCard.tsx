@@ -4,6 +4,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { useOpenContextMenu } from '../board/contextMenu';
 import { formatClock, formatDue, formatDuration, isOverdue } from '../board/dates';
 import { dotColor, useLabels } from '../board/labels';
+import { useSkills } from '../board/skills';
 import { useNow, useTimerApi } from '../board/timerContext';
 import type { Card } from '../board/types';
 import {
@@ -39,6 +40,12 @@ export const CardFace = memo(function CardFace({
 }) {
   const { tracked, runningCardId, startedAt, start, stop } = useTimerApi();
   const labels = useLabels().filter((label) => card.labelIds.includes(label.id));
+  const { skills, index } = useSkills();
+  const skillIcons = index
+    .ofCard(card)
+    .map((id) => skills.find((skill) => skill.id === id))
+    .filter((skill) => skill?.icon)
+    .slice(0, 3);
   const doneItems = card.checklist.filter((item) => item.done).length;
   const late = card.due !== null && !isDone && isOverdue(card.due);
   const running = runningCardId === card.id;
@@ -50,6 +57,7 @@ export const CardFace = memo(function CardFace({
     seconds > 0 ||
     running ||
     card.pinned ||
+    skillIcons.length > 0 ||
     note !== null;
 
   const control = (!isDone || running) && (
@@ -119,6 +127,16 @@ export const CardFace = memo(function CardFace({
           {card.pinned && (
             <span className="meta" title="Pinned countdown">
               <PinIcon size={14} />
+            </span>
+          )}
+          {skillIcons.length > 0 && (
+            <span className="meta meta--skills" title={skillIcons.map((skill) => skill!.name).join(', ')}>
+              {skillIcons.map((skill) => (
+                <span key={skill!.id} aria-hidden="true">
+                  {skill!.icon}
+                </span>
+              ))}
+              <span className="visually-hidden">Skills: {skillIcons.map((skill) => skill!.name).join(', ')}</span>
             </span>
           )}
           {control}

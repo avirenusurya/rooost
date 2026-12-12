@@ -1,12 +1,17 @@
-import { dateKeyFromToday } from './dates';
+import { dateKeyFromToday, toDateKey } from './dates';
 import {
   uid,
   type Board,
   type BoardColor,
   type Card,
   type Column,
+  type CheckIn,
+  type FinishedRecord,
+  type Habit,
+  type Goal,
   type Label,
   type Session,
+  type Skill,
   type Workspace,
 } from './types';
 
@@ -26,6 +31,8 @@ type SampleCard = {
 type SampleBoard = {
   title: string;
   color: BoardColor;
+  /** Skills every card on this board starts with. */
+  skills?: string[];
   columns: { title: string; cards: SampleCard[] }[];
 };
 
@@ -34,6 +41,24 @@ const SAMPLE_LABELS: Label[] = [
   { id: 'writing', name: 'Writing', color: 'blue' },
   { id: 'errand', name: 'Errand', color: 'teal' },
   { id: 'urgent', name: 'Urgent', color: 'red' },
+];
+
+const SAMPLE_SKILLS: Skill[] = [
+  { id: 'craft', name: 'Craft', color: 'orange', icon: '🛠️', tagIds: ['design'], celebratedLevel: 0 },
+  { id: 'words', name: 'Words', color: 'blue', icon: '✍️', tagIds: ['writing'], celebratedLevel: 0 },
+  { id: 'home', name: 'Home life', color: 'purple', icon: '🏡', tagIds: [], celebratedLevel: 0 },
+  { id: 'health', name: 'Health', color: 'green', icon: '🌱', tagIds: [], celebratedLevel: 0 },
+];
+
+/** Shop work that was finished and cleared over the past months, so charts and goals have a history. */
+const PAST_TASKS: [string, string[], number][] = [
+  ['Glaze test tiles', ['design'], 3],
+  ['Post the market photos', ['writing'], 0],
+  ['Restock the clay', ['errand'], 0],
+  ['Sketch the winter range', ['design'], 4],
+  ['Answer customer emails', ['writing'], 1],
+  ['Fire the kiln', ['design'], 2],
+  ['Update the price list', ['writing'], 0],
 ];
 
 const SAMPLE: SampleBoard[] = [
@@ -81,6 +106,7 @@ const SAMPLE: SampleBoard[] = [
   {
     title: 'Home',
     color: 'purple',
+    skills: ['home'],
     columns: [
       {
         title: 'To do',
@@ -150,6 +176,8 @@ function sampleSessions(boards: Board[], efforts: Map<string, number>): Session[
       endedAt: startedAt + seconds * 1000,
       seconds,
       labelIds: card.labelIds,
+      skillIds: card.skillIds ?? [],
+      goalIds: card.goalIds ?? [],
     });
     return minutes;
   };
@@ -172,6 +200,71 @@ function sampleSessions(boards: Board[], efforts: Map<string, number>): Session[
   return sessions;
 }
 
+function pastDay(daysAgo: number, hour: number): number {
+  const today = new Date();
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo, hour).getTime();
+}
+
+function sampleArchive(shop: Board): FinishedRecord[] {
+  const random = randomSource(7);
+  const records: FinishedRecord[] = [];
+  for (let daysAgo = 3; daysAgo <= 280; daysAgo += 2 + Math.floor(random() * 6)) {
+    const [title, labelIds, checkedItems] = PAST_TASKS[Math.floor(random() * PAST_TASKS.length)];
+    records.push({
+      cardId: uid(),
+      boardId: shop.id,
+      cardTitle: title,
+      boardTitle: shop.title,
+      doneAt: pastDay(daysAgo, 16),
+      skillIds: [],
+      labelIds,
+      goalIds: [],
+      checkedItems,
+    });
+  }
+  return records;
+}
+
+function sampleGoals(): Goal[] {
+  const today = new Date();
+  const year = today.getFullYear();
+  const start = `${year}-01-01`;
+  const random = randomSource(11);
+  const runs: Goal['entries'] = [];
+  for (let cursor = new Date(year, 0, 2); cursor < today; cursor.setDate(cursor.getDate() + 3 + Math.floor(random() * 4))) {
+    runs.push({ id: uid(), day: toDateKey(cursor), amount: 4 + Math.round(random() * 6) });
+  }
+  const base = { year, startDay: start, entries: [], createdAt: new Date(year, 0, 1).getTime() };
+  return [
+    {
+      ...base,
+      id: uid(),
+      title: 'Finish 60 shop tasks',
+      metric: 'tasks',
+      target: 60,
+      sources: { tagIds: [], skillIds: ['craft', 'words'] },
+    },
+    {
+      ...base,
+      id: uid(),
+      title: '250 hours of craft',
+      metric: 'hours',
+      target: 250,
+      sources: { tagIds: ['design'], skillIds: [] },
+    },
+    {
+      ...base,
+      id: uid(),
+      title: 'Run 500 km',
+      metric: 'manual',
+      target: 500,
+      unit: 'km',
+      sources: { tagIds: [], skillIds: ['health'] },
+      entries: runs,
+    },
+  ];
+}
+
 export function createSampleWorkspace(): Workspace {
   const efforts = new Map<string, number>();
   const boards = SAMPLE.map((sample): Board => {
@@ -191,12 +284,21 @@ export function createSampleWorkspace(): Workspace {
           due: seed.due === undefined ? null : dateKeyFromToday(seed.due),
           checklist: (seed.checklist ?? []).map(([text, done]) => ({ id: uid(), text, done })),
           pinned: seed.pinned ?? false,
+          skillIds: [...(sample.skills ?? [])],
+          goalIds: [],
           ...(seed.finished === undefined ? {} : { doneAt: finishedDaysAgo(seed.finished) }),
         };
         return id;
       }),
     }));
-    return { id: uid(), title: sample.title, color: sample.color, columns, cards };
+    return {
+      id: uid(),
+      title: sample.title,
+      color: sample.color,
+      columns,
+      cards,
+      ...(sample.skills ? { defaultSkillIds: [...sample.skills] } : {}),
+    };
   });
 
   return {
@@ -205,5 +307,30 @@ export function createSampleWorkspace(): Workspace {
     activeBoardId: boards[0].id,
     sessions: sampleSessions(boards, efforts),
     timer: null,
+    skills: SAMPLE_SKILLS,
+    goals: sampleGoals(),
+    finishedArchive: sampleArchive(boards[0]),
+    ...sampleHabits(),
+    rest: { weekdays: [0], days: [], weeklyTarget: 4 },
   };
+}
+
+/** Two habits with ten weeks of mostly-kept history, a few gaps included. */
+function sampleHabits(): { habits: Habit[]; checkIns: CheckIn[] } {
+  const habits: Habit[] = [
+    { id: 'meditate', name: 'Meditate', icon: '🧘', kind: 'check', target: 1, perWeek: 5, skillId: 'health', createdAt: pastDay(70, 8) },
+    { id: 'water', name: 'Water', icon: '💧', kind: 'count', target: 8, unit: 'glasses', perWeek: 7, skillId: 'health', createdAt: pastDay(70, 8) },
+    { id: 'sleep', name: 'Sleep', icon: '😴', kind: 'number', target: 1, unit: 'hours', perWeek: 7, createdAt: pastDay(70, 8) },
+  ];
+  const random = randomSource(7);
+  const checkIns: CheckIn[] = [];
+  for (let daysAgo = 70; daysAgo >= 1; daysAgo -= 1) {
+    const day = toDateKey(new Date(pastDay(daysAgo, 12)));
+    if (random() < 0.7) checkIns.push({ id: uid(), habitId: 'meditate', day, value: 1, at: pastDay(daysAgo, 7) });
+    const glasses = Math.floor(4 + random() * 6);
+    checkIns.push({ id: uid(), habitId: 'water', day, value: glasses, at: pastDay(daysAgo, 20) });
+    checkIns.push({ id: uid(), habitId: 'sleep', day, value: Math.round((6 + random() * 2.5) * 2) / 2, at: pastDay(daysAgo, 8) });
+  }
+  checkIns.push({ id: uid(), habitId: 'water', day: toDateKey(new Date()), value: 3, at: Date.now() });
+  return { habits, checkIns };
 }

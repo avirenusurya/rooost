@@ -10,7 +10,6 @@ import {
 } from '../board/dates';
 import {
   addSessionsByDay,
-  currentStreak,
   finishedCards,
   mondayOf,
   secondsByDay,
@@ -22,7 +21,16 @@ import {
 } from '../board/stats';
 import { dotColor } from '../board/labels';
 import { useNow, useTimerApi } from '../board/timerContext';
-import { activePins, isCardDone, type Card, type Workspace } from '../board/types';
+import { activeDaysOf, consistency } from '../board/consistency';
+import { STARTER_HABITS } from '../board/habits';
+import { FREE_BOARD_ID } from '../board/manual';
+import { activePins, isCardDone, type Card, type Habit, type Session, type Workspace } from '../board/types';
+import { pendingXp, xpByWeek, type XpModel } from '../board/xp';
+import { ConsistencyPanel } from './ConsistencyPanel';
+import { GoalsPanel } from './GoalsPanel';
+import { HabitsPanel } from './HabitsPanel';
+import { ProgressPanel } from './ProgressPanel';
+import { SkillsPanel } from './SkillsPanel';
 import { ChevronRightIcon, CloseIcon, PinIcon, PlayIcon, StopIcon } from './Icons';
 import { Heatmap } from './Heatmap';
 import { Timeline } from './Timeline';
@@ -48,6 +56,20 @@ type YouPageProps = {
   onOpenCard: (id: string) => void;
   onTogglePin: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  xp: XpModel;
+  gamify: boolean;
+  onOpenSkills: () => void;
+  onNewGoal: () => void;
+  onOpenGoal: (id: string) => void;
+  onCarryOver: (fromYear: number) => void;
+  onLogTime: (day: string) => void;
+  onEditSession: (session: Session) => void;
+  onAddCheckIn: (habitId: string, day: string, value: number) => void;
+  onRemoveCheckIns: (ids: string[]) => void;
+  onNewHabit: (starter?: (typeof STARTER_HABITS)[number]) => void;
+  onEditHabit: (habit: Habit) => void;
+  onRestoreHabit: (habit: Habit) => void;
+  onEditRest: () => void;
 };
 
 /** Past three the pills get smaller, and any that don't fit slide along one row. */
@@ -109,7 +131,27 @@ function PinRow({ cards, onOpenCard }: { cards: Card[]; onOpenCard: (id: string)
   );
 }
 
-export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSession }: YouPageProps) {
+export function YouPage({
+  workspace,
+  active,
+  onOpenCard,
+  onTogglePin,
+  onDeleteSession,
+  xp,
+  gamify,
+  onOpenSkills,
+  onNewGoal,
+  onOpenGoal,
+  onCarryOver,
+  onLogTime,
+  onEditSession,
+  onAddCheckIn,
+  onRemoveCheckIns,
+  onNewHabit,
+  onEditHabit,
+  onRestoreHabit,
+  onEditRest,
+}: YouPageProps) {
   const { tracked, runningCardId, start, stop, discard } = useTimerApi();
   const now = useNow(active ? (workspace.timer ? 15000 : 60000) : null);
   const [boardFilter, setBoardFilter] = useState('all');
@@ -174,7 +216,13 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
 
   const today = new Date(now);
   const todaySeconds = overall.get(toDateKey(today)) ?? 0;
-  const streak = currentStreak(overall, today);
+  const pastActive = useMemo(() => activeDaysOf(xp.events), [xp.events]);
+  const runningToday = todaySeconds > 0 && !pastActive.has(toDateKey(today));
+  const weekly = useMemo(() => {
+    const days = runningToday ? new Set([...pastActive, toDateKey(new Date(now))]) : pastActive;
+    return consistency(days, workspace.rest, new Date(now));
+    // Recounted when the day or the data changes, not on every clock tick.
+  }, [pastActive, runningToday, workspace.rest, toDateKey(today)]);
   const weekSeconds = sumBetween(overall, mondayOf(today), today);
   const yearStart = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1);
   const yearSeconds = sumBetween(overall, yearStart, today);
@@ -185,6 +233,16 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
   );
 
   const pins = activePins(workspace).sort((a, b) => a.card.due!.localeCompare(b.card.due!));
+
+  // Clicking a skill tile or legend entry brings that skill forward in every chart.
+  const [focus, setFocus] = useState<string | null>(null);
+  const focused = focus && workspace.skills.some((skill) => skill.id === focus) ? focus : null;
+  const todayKey = toDateKey(new Date(now));
+  const weekXp = useMemo(() => xpByWeek(xp.events, 1, new Date(now))[0].bySkill, [xp.events, todayKey]);
+  const pending = useMemo(() => {
+    const result = pendingXp(workspace, now);
+    return { ...result, seconds: running[0]?.seconds ?? 0 };
+  }, [workspace, now, running]);
 
   const deadlines = workspace.boards
     .flatMap((board) =>
@@ -204,6 +262,13 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
   const finishedOnDay = finished.filter(({ card, day }) => day === selectedDay && card.due !== selectedDay);
   const dayTotal = dayEntries.reduce((sum, entry) => sum + entry.seconds, 0);
 
+  const freeSubtitle = (session: Session) => {
+    const names = (session.skillIds ?? [])
+      .map((id) => workspace.skills.find((skill) => skill.id === id)?.name)
+      .filter(Boolean);
+    return names.length > 0 ? `No card · ${names.join(', ')}` : 'No card';
+  };
+
   const boardNameOf = (boardId: string, fallback: string) =>
     workspace.boards.find((board) => board.id === boardId)?.title ?? fallback;
 
@@ -213,7 +278,7 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
         <div className="head-title">
           <h1 className="you-title">{formatDuration(todaySeconds)} today</h1>
           <p className="head-sub">
-            {streak}-day streak. {formatDuration(weekSeconds)} this week. {formatDuration(yearSeconds)} this
+            {weekly.streak}-week streak. {formatDuration(weekSeconds)} this week. {formatDuration(yearSeconds)} this
             year.
           </p>
         </div>
@@ -221,6 +286,41 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
       </header>
 
       <div className="you-body">
+        <ConsistencyPanel result={weekly} rest={workspace.rest} onEditRest={onEditRest} />
+
+        <HabitsPanel
+          habits={workspace.habits}
+          checkIns={workspace.checkIns}
+          skills={workspace.skills}
+          now={now}
+          onAddCheckIn={onAddCheckIn}
+          onRemoveCheckIns={onRemoveCheckIns}
+          onNew={onNewHabit}
+          onEdit={onEditHabit}
+          onRestore={onRestoreHabit}
+        />
+
+        <GoalsPanel
+          workspace={workspace}
+          events={xp.events}
+          now={now}
+          gamify={gamify}
+          onNew={onNewGoal}
+          onOpen={onOpenGoal}
+          onCarryOver={onCarryOver}
+        />
+
+        <SkillsPanel
+          skills={workspace.skills}
+          xp={xp}
+          pending={pending}
+          weekXp={weekXp}
+          gamify={gamify}
+          focus={focused}
+          onFocus={setFocus}
+          onOpenSkills={onOpenSkills}
+        />
+
         <section
           className="panel panel--heat"
           aria-label="Activity"
@@ -269,6 +369,17 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
             </div>
           </div>
         </section>
+
+        <ProgressPanel
+          skills={workspace.skills}
+          events={xp.events}
+          undatedXp={xp.undatedXp}
+          pending={pending}
+          gamify={gamify}
+          focus={focused}
+          onFocus={setFocus}
+          now={now}
+        />
 
         <section className="panel panel--plan" aria-label="Plan">
           <div className="panel-head">
@@ -355,6 +466,9 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
             <div className="panel-head">
               <h2>{fullDay.format(dateFromKey(selectedDay))}</h2>
               {dayTotal > 0 && <span className="panel-count">{formatDuration(dayTotal)}</span>}
+              <button type="button" className="btn btn--plain btn--small day-log-add" onClick={() => onLogTime(selectedDay)}>
+                Log time
+              </button>
             </div>
             {dueOnDay.length > 0 && (
               <ul className="rows rows--due" aria-label="Due this day">
@@ -393,10 +507,25 @@ export function YouPage({ workspace, active, onOpenCard, onTogglePin, onDeleteSe
               <ul className="rows">
                 {dayEntries.map(({ session, seconds }) => (
                   <li key={session.id} className="row row--static">
-                    <div className="row-main">
-                      <span className="row-title">{session.cardTitle}</span>
-                      <span className="row-sub">{boardNameOf(session.boardId, session.boardTitle)}</span>
-                    </div>
+                    {session.id === RUNNING_SESSION_ID ? (
+                      <div className="row-main">
+                        <span className="row-title">{session.cardTitle}</span>
+                        <span className="row-sub">{boardNameOf(session.boardId, session.boardTitle)}</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="row-main"
+                        aria-label={`Edit time for ${session.cardTitle}`}
+                        onClick={() => onEditSession(session)}
+                      >
+                        <span className="row-title">{session.cardTitle}</span>
+                        <span className="row-sub">
+                          {session.boardId === FREE_BOARD_ID ? freeSubtitle(session) : boardNameOf(session.boardId, session.boardTitle)}
+                          {session.manual ? ' · logged by hand' : ''}
+                        </span>
+                      </button>
+                    )}
                     <span className="row-due">{formatDuration(seconds)}</span>
                     <button
                       type="button"

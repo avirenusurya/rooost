@@ -1,6 +1,6 @@
 import { DEFAULT_LABELS } from './labels';
 import { readBoard } from './transfer';
-import { createWorkspace, withDoneColumn, type Workspace } from './types';
+import { createWorkspace, defaultRest, emptyExtras, withDoneColumn, type RestSettings, type Workspace } from './types';
 
 /**
  * Everything the app knows about persistence. To move to Supabase, write a
@@ -43,7 +43,14 @@ function fromSingleBoard(): Workspace | null {
     if (!raw) continue;
     const board = readBoard(JSON.parse(raw));
     if (board) {
-      return { labels: DEFAULT_LABELS, boards: [board], activeBoardId: board.id, sessions: [], timer: null };
+      return {
+        ...emptyExtras(),
+        labels: DEFAULT_LABELS,
+        boards: [board],
+        activeBoardId: board.id,
+        sessions: [],
+        timer: null,
+      };
     }
   }
   return null;
@@ -55,9 +62,26 @@ function withCurrentFields(workspace: Workspace): Workspace {
   return {
     ...workspace,
     labels: Array.isArray(workspace.labels) ? workspace.labels : DEFAULT_LABELS,
+    skills: Array.isArray(workspace.skills) ? workspace.skills : [],
+    goals: Array.isArray(workspace.goals) ? workspace.goals : [],
+    finishedArchive: Array.isArray(workspace.finishedArchive) ? workspace.finishedArchive : [],
+    habits: Array.isArray(workspace.habits) ? workspace.habits : [],
+    checkIns: Array.isArray(workspace.checkIns) ? workspace.checkIns : [],
+    rest: isRest(workspace.rest) ? workspace.rest : defaultRest(),
     activeBoardId: known ? workspace.activeBoardId : workspace.boards[0].id,
     boards: workspace.boards.map((board) => withDoneColumn({ ...board, color: board.color ?? 'green' })),
   };
+}
+
+function isRest(value: unknown): value is RestSettings {
+  const rest = value as RestSettings | null;
+  return (
+    typeof rest === 'object' &&
+    rest !== null &&
+    Array.isArray(rest.weekdays) &&
+    Array.isArray(rest.days) &&
+    typeof rest.weeklyTarget === 'number'
+  );
 }
 
 export function normalizeWorkspace(value: unknown): Workspace | null {

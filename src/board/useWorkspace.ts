@@ -10,7 +10,13 @@ const SAVE_DELAY_MS = 250;
 const TOAST_MS = 6000;
 
 export function useWorkspace(repository: WorkspaceRepository) {
-  const [workspace, applyAction] = useReducer(workspaceReducer, null);
+  const [workspace, reduce] = useReducer(workspaceReducer, null);
+  /** Goes up whenever the whole workspace is swapped (load, undo, sync, import, preview). */
+  const [generation, setGeneration] = useState(0);
+  const applyAction = useCallback((action: WorkspaceAction) => {
+    if (action.type === 'replaceAll') setGeneration((value) => value + 1);
+    reduce(action);
+  }, []);
   const [toast, setToast] = useState<Toast | null>(null);
   const [savingPaused, pauseSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
@@ -29,7 +35,7 @@ export function useWorkspace(repository: WorkspaceRepository) {
     return () => {
       live = false;
     };
-  }, [repository]);
+  }, [repository, applyAction]);
 
   useEffect(() => {
     if (!workspace || savingPaused || previewing) return;
@@ -71,29 +77,41 @@ export function useWorkspace(repository: WorkspaceRepository) {
         setToast({ message: `Timer stopped, ${formatDuration(seconds)} saved` });
       }
     }
-  }, [workspace, savingPaused]);
+  }, [workspace, savingPaused, applyAction]);
 
   // Undo restores a full snapshot, so any later change retires the offer.
-  const dispatch = useCallback((action: WorkspaceAction) => {
-    setToast((current) => (current?.undo ? null : current));
-    applyAction(action);
-  }, []);
+  const dispatch = useCallback(
+    (action: WorkspaceAction) => {
+      setToast((current) => (current?.undo ? null : current));
+      applyAction(action);
+    },
+    [applyAction],
+  );
 
-  const dispatchWithUndo = useCallback((action: WorkspaceAction, message: string) => {
-    if (!latest.current) return;
-    setToast({ message, undo: latest.current });
-    applyAction(action);
-  }, []);
+  /** For bookkeeping the person didn't do themselves, so an open Undo offer stays. */
+  const dispatchQuiet = applyAction;
+
+  const dispatchWithUndo = useCallback(
+    (action: WorkspaceAction, message: string) => {
+      if (!latest.current) return;
+      setToast({ message, undo: latest.current });
+      applyAction(action);
+    },
+    [applyAction],
+  );
 
   const undo = useCallback(() => {
     if (toast?.undo) applyAction({ type: 'replaceAll', workspace: toast.undo });
     setToast(null);
-  }, [toast]);
+  }, [toast, applyAction]);
 
-  const replaceWorkspace = useCallback((next: Workspace) => {
-    setToast((current) => (current?.undo ? null : current));
-    applyAction({ type: 'replaceAll', workspace: next });
-  }, []);
+  const replaceWorkspace = useCallback(
+    (next: Workspace) => {
+      setToast((current) => (current?.undo ? null : current));
+      applyAction({ type: 'replaceAll', workspace: next });
+    },
+    [applyAction],
+  );
 
   const dismissToast = useCallback(() => setToast(null), []);
   const notify = useCallback((message: string) => setToast({ message }), []);
@@ -108,7 +126,7 @@ export function useWorkspace(repository: WorkspaceRepository) {
       setToast(null);
       applyAction({ type: 'replaceAll', workspace: sample });
     },
-    [repository],
+    [repository, applyAction],
   );
 
   const endPreview = useCallback(() => {
@@ -117,11 +135,13 @@ export function useWorkspace(repository: WorkspaceRepository) {
     }
     realWorkspace.current = null;
     setPreviewing(false);
-  }, []);
+  }, [applyAction]);
 
   return {
     workspace,
+    generation,
     dispatch,
+    dispatchQuiet,
     dispatchWithUndo,
     toast,
     undo,

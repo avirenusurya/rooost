@@ -1,5 +1,7 @@
 import { dateKeyFromToday } from './dates';
+import { MAX_CARD_GOALS, MAX_GOAL_ENTRIES, MAX_GOAL_TITLE, MAX_GOAL_UNIT, MAX_PER_CARD } from './goals';
 import { LABEL_COLORS, MAX_TAG_NAME } from './labels';
+import { MAX_CARD_SKILLS, MAX_SKILL_ICON, MAX_SKILL_NAME, MAX_SKILLS, sameName } from './skills';
 import {
   BOARD_COLORS,
   uid,
@@ -7,16 +9,33 @@ import {
   type Board,
   type BoardColor,
   type Card,
+  type CheckIn,
   type ChecklistItem,
   type Column,
+  type FinishedRecord,
+  type Goal,
+  type GoalEntry,
+  type GoalMetric,
+  type Habit,
+  type HabitKind,
   type Label,
+  type RestSettings,
   type LabelColor,
   type Session,
+  type Skill,
   type Workspace,
 } from './types';
 
 const APP = 'rooost';
-const FORMAT_VERSION = 3;
+const FORMAT_VERSION = 5;
+const MAX_IMPORTED_HABITS = 50;
+const MAX_IMPORTED_CHECKINS = 100000;
+const HABIT_KINDS: HabitKind[] = ['check', 'count', 'number'];
+const MAX_IMPORTED_SKILLS = 50;
+const MAX_IMPORTED_GOALS = 200;
+const MAX_IMPORTED_RECORDS = 20000;
+const MAX_ENTRY_NOTE = 200;
+const GOAL_METRICS: GoalMetric[] = ['tasks', 'hours', 'xp', 'manual'];
 const MAX_IMPORTED_LABELS = 50;
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 const MAX_SESSION_MS = 31 * 86400000;
@@ -24,9 +43,19 @@ const MAX_SESSION_MS = 31 * 86400000;
 const DAMAGED = 'This file looks damaged, so nothing was imported';
 const NOT_OURS = 'That is not a rooost export file';
 
-export type ImportResult =
-  | { ok: true; boards: Board[]; sessions: Session[]; labels: Label[] }
-  | { ok: false; error: string };
+export type ImportData = {
+  boards: Board[];
+  sessions: Session[];
+  labels: Label[];
+  skills: Skill[];
+  goals: Goal[];
+  finishedArchive: FinishedRecord[];
+  habits: Habit[];
+  checkIns: CheckIn[];
+  rest: RestSettings | null;
+};
+
+export type ImportResult = ({ ok: true } & ImportData) | { ok: false; error: string };
 
 export function downloadBackup(workspace: Workspace) {
   const payload = {
@@ -36,6 +65,12 @@ export function downloadBackup(workspace: Workspace) {
     labels: workspace.labels,
     boards: workspace.boards,
     sessions: workspace.sessions,
+    skills: workspace.skills,
+    goals: workspace.goals,
+    finishedArchive: workspace.finishedArchive,
+    habits: workspace.habits,
+    checkIns: workspace.checkIns,
+    rest: workspace.rest,
   };
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
@@ -55,6 +90,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function isId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 200;
+}
+
+function isIdList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 200 && value.every(isId);
+}
+
+function isOptionalIdList(value: unknown) {
+  return value === undefined || isIdList(value);
 }
 
 function isTime(value: unknown): value is number {
@@ -105,7 +148,9 @@ function readCard(value: unknown): Card | null {
     !card.labelIds.every(isId) ||
     !(card.due === null || (typeof card.due === 'string' && isDateKey(card.due))) ||
     !(card.pinned === undefined || typeof card.pinned === 'boolean') ||
-    !Array.isArray(card.checklist)
+    !Array.isArray(card.checklist) ||
+    !isOptionalIdList(card.skillIds) ||
+    !isOptionalIdList(card.goalIds)
   ) {
     return null;
   }
@@ -125,6 +170,8 @@ function readCard(value: unknown): Card | null {
     pinned: card.pinned === true,
     // Added later, so a missing or unreadable time just means "finished on an unknown day".
     ...(isTime(card.doneAt) ? { doneAt: card.doneAt } : {}),
+    skillIds: [...new Set((card.skillIds as string[] | undefined) ?? [])].slice(0, MAX_CARD_SKILLS),
+    goalIds: [...new Set((card.goalIds as string[] | undefined) ?? [])].slice(0, MAX_CARD_GOALS),
   };
 }
 
@@ -158,7 +205,8 @@ export function readBoard(value: unknown): Board | null {
     typeof board.title !== 'string' ||
     board.title.trim() === '' ||
     !Array.isArray(board.columns) ||
-    !(board.color === undefined || BOARD_COLORS.includes(board.color as BoardColor))
+    !(board.color === undefined || BOARD_COLORS.includes(board.color as BoardColor)) ||
+    !isOptionalIdList(board.defaultSkillIds)
   ) {
     return null;
   }
@@ -194,6 +242,7 @@ export function readBoard(value: unknown): Board | null {
     color: (board.color as BoardColor | undefined) ?? 'green',
     columns,
     cards,
+    ...(board.defaultSkillIds ? { defaultSkillIds: board.defaultSkillIds as string[] } : {}),
   });
 }
 
@@ -213,7 +262,9 @@ function readSession(value: unknown): Session | null {
     session.seconds < 0 ||
     session.endedAt < session.startedAt ||
     session.endedAt - session.startedAt > MAX_SESSION_MS ||
-    !(session.labelIds === undefined || (Array.isArray(session.labelIds) && session.labelIds.every(isId)))
+    !isOptionalIdList(session.labelIds) ||
+    !isOptionalIdList(session.skillIds) ||
+    !isOptionalIdList(session.goalIds)
   ) {
     return null;
   }
@@ -227,7 +278,242 @@ function readSession(value: unknown): Session | null {
     endedAt: session.endedAt,
     seconds: session.seconds,
     labelIds: (session.labelIds as string[] | undefined) ?? [],
+    skillIds: (session.skillIds as string[] | undefined) ?? [],
+    goalIds: (session.goalIds as string[] | undefined) ?? [],
+    ...(session.manual === true ? { manual: true } : {}),
+    ...(session.free === true ? { free: true } : {}),
   };
+}
+
+function isDayKey(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function readHabit(value: unknown): Habit | null {
+  const habit = asRecord(value);
+  if (
+    !habit ||
+    !isId(habit.id) ||
+    typeof habit.name !== 'string' ||
+    habit.name.trim().length === 0 ||
+    habit.name.length > 100 ||
+    !HABIT_KINDS.includes(habit.kind as HabitKind) ||
+    typeof habit.target !== 'number' ||
+    !Number.isFinite(habit.target) ||
+    typeof habit.perWeek !== 'number' ||
+    !isTime(habit.createdAt) ||
+    (habit.icon !== undefined && typeof habit.icon !== 'string') ||
+    (habit.unit !== undefined && typeof habit.unit !== 'string') ||
+    (habit.skillId !== undefined && !isId(habit.skillId))
+  ) {
+    return null;
+  }
+  return {
+    id: habit.id,
+    name: habit.name.slice(0, 100),
+    kind: habit.kind as HabitKind,
+    target: Math.min(1000, Math.max(1, Math.round(habit.target))),
+    perWeek: Math.min(7, Math.max(1, Math.round(habit.perWeek))),
+    createdAt: habit.createdAt,
+    ...(typeof habit.icon === 'string' && habit.icon ? { icon: habit.icon.slice(0, 16) } : {}),
+    ...(typeof habit.unit === 'string' && habit.unit ? { unit: habit.unit.slice(0, 24) } : {}),
+    ...(typeof habit.skillId === 'string' ? { skillId: habit.skillId } : {}),
+    ...(habit.archived === true ? { archived: true } : {}),
+  };
+}
+
+function readCheckIn(value: unknown): CheckIn | null {
+  const checkIn = asRecord(value);
+  if (
+    !checkIn ||
+    !isId(checkIn.id) ||
+    !isId(checkIn.habitId) ||
+    !isDayKey(checkIn.day) ||
+    typeof checkIn.value !== 'number' ||
+    !Number.isFinite(checkIn.value) ||
+    Math.abs(checkIn.value) > 1e6 ||
+    !isTime(checkIn.at)
+  ) {
+    return null;
+  }
+  return { id: checkIn.id, habitId: checkIn.habitId, day: checkIn.day, value: checkIn.value, at: checkIn.at };
+}
+
+function readRest(value: unknown): RestSettings | null {
+  const rest = asRecord(value);
+  if (
+    !rest ||
+    !Array.isArray(rest.weekdays) ||
+    !rest.weekdays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6) ||
+    !Array.isArray(rest.days) ||
+    rest.days.length > 2000 ||
+    !rest.days.every(isDayKey) ||
+    typeof rest.weeklyTarget !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    weekdays: [...new Set(rest.weekdays as number[])],
+    days: [...new Set(rest.days as string[])],
+    weeklyTarget: Math.min(7, Math.max(1, Math.round(rest.weeklyTarget))),
+  };
+}
+
+function readSkill(value: unknown): Skill | null {
+  const skill = asRecord(value);
+  if (
+    !skill ||
+    !isId(skill.id) ||
+    typeof skill.name !== 'string' ||
+    skill.name.trim() === '' ||
+    skill.name.length > MAX_SKILL_NAME ||
+    !LABEL_COLORS.includes(skill.color as LabelColor) ||
+    !(skill.icon === undefined || (typeof skill.icon === 'string' && skill.icon.length <= MAX_SKILL_ICON)) ||
+    !isIdList(skill.tagIds) ||
+    !(skill.archived === undefined || typeof skill.archived === 'boolean') ||
+    !(skill.celebratedLevel === undefined || (Number.isInteger(skill.celebratedLevel) && (skill.celebratedLevel as number) >= 0))
+  ) {
+    return null;
+  }
+  return {
+    id: skill.id,
+    name: skill.name,
+    color: skill.color as LabelColor,
+    ...(skill.icon ? { icon: skill.icon as string } : {}),
+    tagIds: skill.tagIds,
+    ...(skill.archived ? { archived: true } : {}),
+    celebratedLevel: (skill.celebratedLevel as number | undefined) ?? 0,
+  };
+}
+
+function readEntry(value: unknown, year: number): GoalEntry | null {
+  const entry = asRecord(value);
+  if (
+    !entry ||
+    !isId(entry.id) ||
+    typeof entry.day !== 'string' ||
+    !isDateKey(entry.day) ||
+    !entry.day.startsWith(`${year}-`) ||
+    typeof entry.amount !== 'number' ||
+    !Number.isFinite(entry.amount) ||
+    Math.abs(entry.amount) > 1e9 ||
+    !(entry.note === undefined || (typeof entry.note === 'string' && entry.note.length <= MAX_ENTRY_NOTE))
+  ) {
+    return null;
+  }
+  return { id: entry.id, day: entry.day, amount: entry.amount, ...(entry.note ? { note: entry.note as string } : {}) };
+}
+
+function readGoal(value: unknown): Goal | null {
+  const goal = asRecord(value);
+  const sources = goal && asRecord(goal.sources);
+  if (
+    !goal ||
+    !sources ||
+    !isId(goal.id) ||
+    !Number.isInteger(goal.year) ||
+    (goal.year as number) < 2000 ||
+    (goal.year as number) > 2200 ||
+    typeof goal.title !== 'string' ||
+    goal.title.trim() === '' ||
+    goal.title.length > MAX_GOAL_TITLE ||
+    typeof goal.startDay !== 'string' ||
+    !isDateKey(goal.startDay) ||
+    !goal.startDay.startsWith(`${goal.year as number}-`) ||
+    !GOAL_METRICS.includes(goal.metric as GoalMetric) ||
+    typeof goal.target !== 'number' ||
+    !Number.isFinite(goal.target) ||
+    goal.target <= 0 ||
+    !(goal.unit === undefined || (typeof goal.unit === 'string' && goal.unit.length <= MAX_GOAL_UNIT)) ||
+    !isIdList(sources.tagIds) ||
+    !isIdList(sources.skillIds) ||
+    !(
+      goal.perCard === undefined ||
+      (typeof goal.perCard === 'number' && Number.isFinite(goal.perCard) && goal.perCard > 0 && goal.perCard <= MAX_PER_CARD)
+    ) ||
+    !Array.isArray(goal.entries) ||
+    goal.entries.length > MAX_GOAL_ENTRIES ||
+    !isTime(goal.createdAt) ||
+    !(goal.celebrated === undefined || typeof goal.celebrated === 'boolean') ||
+    !(goal.archived === undefined || typeof goal.archived === 'boolean')
+  ) {
+    return null;
+  }
+  const entries = goal.entries.map((entry) => readEntry(entry, goal.year as number));
+  if (entries.includes(null)) return null;
+  return {
+    id: goal.id,
+    year: goal.year as number,
+    title: goal.title,
+    startDay: goal.startDay,
+    metric: goal.metric as GoalMetric,
+    target: goal.target,
+    ...(goal.unit ? { unit: goal.unit as string } : {}),
+    sources: { tagIds: sources.tagIds, skillIds: sources.skillIds },
+    ...(goal.perCard === undefined ? {} : { perCard: goal.perCard as number }),
+    entries: entries as GoalEntry[],
+    createdAt: goal.createdAt,
+    ...(goal.celebrated ? { celebrated: true } : {}),
+    ...(goal.archived ? { archived: true } : {}),
+  };
+}
+
+function readRecord(value: unknown): FinishedRecord | null {
+  const record = asRecord(value);
+  if (
+    !record ||
+    !isId(record.cardId) ||
+    !isId(record.boardId) ||
+    typeof record.cardTitle !== 'string' ||
+    typeof record.boardTitle !== 'string' ||
+    !(record.doneAt === undefined || isTime(record.doneAt)) ||
+    !isIdList(record.skillIds) ||
+    !isIdList(record.labelIds) ||
+    !isIdList(record.goalIds) ||
+    !Number.isInteger(record.checkedItems) ||
+    (record.checkedItems as number) < 0
+  ) {
+    return null;
+  }
+  return {
+    cardId: record.cardId,
+    boardId: record.boardId,
+    cardTitle: record.cardTitle,
+    boardTitle: record.boardTitle,
+    ...(record.doneAt === undefined ? {} : { doneAt: record.doneAt as number }),
+    skillIds: record.skillIds,
+    labelIds: record.labelIds,
+    goalIds: record.goalIds,
+    checkedItems: record.checkedItems as number,
+  };
+}
+
+/** Reads an optional list, all or nothing. Missing (older files) reads as empty. */
+function readList<T>(value: unknown, max: number, read: (item: unknown) => T | null): T[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > max) return null;
+  const items = value.map(read);
+  return items.includes(null) ? null : (items as T[]);
+}
+
+/** Card links to skills or goals the file doesn't have are dropped; snapshots keep theirs. */
+function withKnownLinks(boards: Board[], skills: Skill[], goals: Goal[]): Board[] {
+  const skillIds = new Set(skills.map((skill) => skill.id));
+  const goalIds = new Set(goals.map((goal) => goal.id));
+  return boards.map((board) => ({
+    ...board,
+    ...(board.defaultSkillIds ? { defaultSkillIds: board.defaultSkillIds.filter((id) => skillIds.has(id)) } : {}),
+    cards: Object.fromEntries(
+      Object.entries(board.cards).map(([id, card]) => [
+        id,
+        {
+          ...card,
+          skillIds: (card.skillIds ?? []).filter((skillId) => skillIds.has(skillId)),
+          goalIds: (card.goalIds ?? []).filter((goalId) => goalIds.has(goalId)),
+        },
+      ]),
+    ),
+  }));
 }
 
 export async function readBackupFile(file: File): Promise<ImportResult> {
@@ -250,7 +536,9 @@ export async function readBackupFile(file: File): Promise<ImportResult> {
 
   if (envelope.version === 1) {
     const board = readBoard(envelope.board);
-    return board ? { ok: true, boards: [board], sessions: [], labels: [] } : { ok: false, error: DAMAGED };
+    return board
+      ? { ok: true, boards: withKnownLinks([board], [], []), sessions: [], labels: [], skills: [], goals: [], finishedArchive: [], habits: [], checkIns: [], rest: null }
+      : { ok: false, error: DAMAGED };
   }
 
   if (!Array.isArray(envelope.boards) || envelope.boards.length === 0 || !Array.isArray(envelope.sessions)) {
@@ -279,7 +567,39 @@ export async function readBackupFile(file: File): Promise<ImportResult> {
     return { ok: false, error: DAMAGED };
   }
 
-  return { ok: true, boards: validBoards, sessions: validSessions, labels: validLabels };
+  const skills = envelope.version >= 4 ? readList(envelope.skills, MAX_IMPORTED_SKILLS, readSkill) : [];
+  const goals = envelope.version >= 4 ? readList(envelope.goals, MAX_IMPORTED_GOALS, readGoal) : [];
+  const finishedArchive =
+    envelope.version >= 4 ? readList(envelope.finishedArchive, MAX_IMPORTED_RECORDS, readRecord) : [];
+  const habits = envelope.version >= 5 ? readList(envelope.habits, MAX_IMPORTED_HABITS, readHabit) : [];
+  const checkIns = envelope.version >= 5 ? readList(envelope.checkIns, MAX_IMPORTED_CHECKINS, readCheckIn) : [];
+  const rest = envelope.version >= 5 ? readRest(envelope.rest) : null;
+  if (
+    !skills ||
+    !goals ||
+    !finishedArchive ||
+    !habits ||
+    !checkIns ||
+    new Set(habits.map((habit) => habit.id)).size !== habits.length ||
+    new Set(skills.map((skill) => skill.id)).size !== skills.length ||
+    new Set(goals.map((goal) => goal.id)).size !== goals.length
+  ) {
+    return { ok: false, error: DAMAGED };
+  }
+
+  return {
+    ok: true,
+    boards: withKnownLinks(validBoards, skills, goals),
+    sessions: validSessions,
+    labels: validLabels,
+    skills,
+    goals,
+    finishedArchive,
+    habits,
+    // Check-ins for a habit the file doesn't have can't be shown, so they're dropped.
+    checkIns: checkIns.filter((checkIn) => habits.some((habit) => habit.id === checkIn.habitId)),
+    rest,
+  };
 }
 
 function idsIn(board: Board): string[] {
@@ -313,12 +633,8 @@ function withFreshIds(board: Board) {
  * Importing only ever adds. Boards that clash become copies, and sessions already
  * present are skipped, so restoring the same backup twice can't inflate your hours.
  */
-export function mergeImport(
-  workspace: Workspace,
-  boards: Board[],
-  sessions: Session[],
-  labels: Label[],
-) {
+export function mergeImport(workspace: Workspace, incoming: ImportData) {
+  const { boards, sessions, labels } = incoming;
   // A tag with the same name as one you already have folds into yours.
   const labelIds = new Set(workspace.labels.map((label) => label.id));
   const labelNames = new Map(workspace.labels.map((label) => [label.name.toLowerCase(), label.id]));
@@ -336,6 +652,34 @@ export function mergeImport(
     labelNames.set(label.name.toLowerCase(), label.id);
   }
   const relabel = (ids: string[]) => [...new Set(ids.map((id) => relabelled.get(id) ?? id))];
+
+  // Skills work the same way: one you already have, by id or by name, absorbs the incoming one.
+  const reskilled = new Map<string, string>();
+  const newSkills: Skill[] = [];
+  const skillIds = new Set(workspace.skills.map((skill) => skill.id));
+  let activeCount = workspace.skills.filter((skill) => !skill.archived).length;
+  for (const skill of incoming.skills) {
+    if (skillIds.has(skill.id)) continue;
+    const same = [...workspace.skills, ...newSkills].find((item) => sameName(item.name, skill.name));
+    if (same) {
+      reskilled.set(skill.id, same.id);
+      continue;
+    }
+    // Past the limit, extra skills arrive archived, so nothing is lost and the limit holds.
+    const archived = skill.archived || activeCount >= MAX_SKILLS;
+    if (!archived) activeCount += 1;
+    newSkills.push({ ...skill, tagIds: relabel(skill.tagIds), ...(archived ? { archived: true } : {}) });
+    skillIds.add(skill.id);
+  }
+  const reskill = (ids: string[] | undefined) => [...new Set((ids ?? []).map((id) => reskilled.get(id) ?? id))];
+
+  const goalIds = new Set(workspace.goals.map((goal) => goal.id));
+  const newGoals = incoming.goals
+    .filter((goal) => !goalIds.has(goal.id))
+    .map((goal) => ({
+      ...goal,
+      sources: { tagIds: relabel(goal.sources.tagIds), skillIds: reskill(goal.sources.skillIds) },
+    }));
 
   const onlyBoard = workspace.boards.length === 1 ? workspace.boards[0] : null;
   const replacesEmptyStart =
@@ -359,8 +703,12 @@ export function mergeImport(
     board = {
       ...board,
       title,
+      ...(board.defaultSkillIds ? { defaultSkillIds: reskill(board.defaultSkillIds) } : {}),
       cards: Object.fromEntries(
-        Object.entries(board.cards).map(([id, card]) => [id, { ...card, labelIds: relabel(card.labelIds) }]),
+        Object.entries(board.cards).map(([id, card]) => [
+          id,
+          { ...card, labelIds: relabel(card.labelIds), skillIds: reskill(card.skillIds) },
+        ]),
       ),
     };
     usedTitles.add(title);
@@ -371,7 +719,7 @@ export function mergeImport(
   const newSessions = sessions
     .filter((session) => !sessionIds.has(session.id))
     .map((session) => {
-      const tagged = { ...session, labelIds: relabel(session.labelIds ?? []) };
+      const tagged = { ...session, labelIds: relabel(session.labelIds ?? []), skillIds: reskill(session.skillIds) };
       const remap = remaps.get(session.boardId);
       if (!remap) return tagged;
       return {
@@ -381,12 +729,63 @@ export function mergeImport(
       };
     });
 
+  const archivedIds = new Set(workspace.finishedArchive.map((record) => record.cardId));
+  const newRecords = incoming.finishedArchive
+    .map((record) => {
+      const remap = remaps.get(record.boardId);
+      return {
+        ...record,
+        labelIds: relabel(record.labelIds),
+        skillIds: reskill(record.skillIds),
+        ...(remap
+          ? { boardId: remap.boardId, cardId: remap.cardIds.get(record.cardId) ?? record.cardId }
+          : {}),
+      };
+    })
+    .filter((record) => {
+      if (archivedIds.has(record.cardId)) return false;
+      archivedIds.add(record.cardId);
+      return true;
+    });
+
+  // Habits fold by id or by name, like skills; check-ins are added once each.
+  const rehabit = new Map<string, string>();
+  const newHabits: Habit[] = [];
+  const habitNames = new Map(workspace.habits.map((habit) => [habit.name.trim().toLowerCase(), habit.id]));
+  const habitIds = new Set(workspace.habits.map((habit) => habit.id));
+  for (const habit of incoming.habits) {
+    if (habitIds.has(habit.id)) continue;
+    const sameName = habitNames.get(habit.name.trim().toLowerCase());
+    if (sameName) {
+      rehabit.set(habit.id, sameName);
+      continue;
+    }
+    const skillId = habit.skillId ? reskill([habit.skillId])[0] : undefined;
+    newHabits.push({ ...habit, ...(skillId ? { skillId } : {}) });
+    habitIds.add(habit.id);
+    habitNames.set(habit.name.trim().toLowerCase(), habit.id);
+  }
+  const checkInIds = new Set(workspace.checkIns.map((checkIn) => checkIn.id));
+  const newCheckIns = incoming.checkIns
+    .filter((checkIn) => !checkInIds.has(checkIn.id))
+    .map((checkIn) => ({ ...checkIn, habitId: rehabit.get(checkIn.habitId) ?? checkIn.habitId }));
+  // Your own weekly target and rest weekdays stay; days off from the file are added.
+  const rest: RestSettings = incoming.rest
+    ? { ...workspace.rest, days: [...new Set([...workspace.rest.days, ...incoming.rest.days])] }
+    : workspace.rest;
+
   const merged: Workspace = {
     ...workspace,
     labels: [...workspace.labels, ...newLabels],
     boards: [...existing, ...added],
-    activeBoardId: added[0].id,
+    activeBoardId: added[0]?.id ?? workspace.activeBoardId,
     sessions: [...workspace.sessions, ...newSessions],
+    skills: [...workspace.skills, ...newSkills],
+    goals: [...workspace.goals, ...newGoals],
+    finishedArchive: [...workspace.finishedArchive, ...newRecords],
+    habits: [...workspace.habits, ...newHabits],
+    checkIns: [...workspace.checkIns, ...newCheckIns],
+    rest,
   };
   return { workspace: merged, boardCount: added.length, sessionCount: newSessions.length };
 }

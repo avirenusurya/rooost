@@ -21,7 +21,7 @@ export function withRunningTimer(sessions: Session[], timer: Timer | null, now: 
   ];
 }
 
-function eachDay(session: Session, visit: (dateKey: string, seconds: number) => void) {
+export function eachDay(session: Session, visit: (dateKey: string, seconds: number) => void) {
   let cursor = session.startedAt;
   while (cursor < session.endedAt) {
     const date = new Date(cursor);
