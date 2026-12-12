@@ -8,6 +8,7 @@ import {
   type CheckIn,
   type FinishedRecord,
   type Habit,
+  type JournalEntry,
   type Goal,
   type Label,
   type Session,
@@ -312,7 +313,25 @@ export function createSampleWorkspace(): Workspace {
     finishedArchive: sampleArchive(boards[0]),
     ...sampleHabits(),
     rest: { weekdays: [0], days: [], weeklyTarget: 4 },
+    profile: { name: 'Sam', emoji: '🦊', bio: 'Potter, runner, slow reader.', word: 'Steady', intention: 'Ship the shop and run the half marathon.' },
+    journal: sampleJournal(),
   };
+}
+
+function sampleJournal(): JournalEntry[] {
+  const lines: [number, string, JournalEntry['prompts']][] = [
+    [1, 'Long glaze day. The new blue finally behaves.', { win: 'Three mugs out of the kiln, no cracks', lesson: 'Thinner coats', grateful: 'A quiet studio' }],
+    [2, '', { win: 'Ran 8 km without stopping', grateful: 'Sunny morning' }],
+    [4, 'Slow day, mostly admin. That counts too.', { lesson: 'Batch the emails' }],
+  ];
+  return lines.map(([daysAgo, text, prompts]) => ({
+    id: uid(),
+    day: toDateKey(new Date(pastDay(daysAgo, 21))),
+    kind: 'day' as const,
+    text,
+    prompts,
+    updatedAt: pastDay(daysAgo, 21),
+  }));
 }
 
 /** Two habits with ten weeks of mostly-kept history, a few gaps included. */

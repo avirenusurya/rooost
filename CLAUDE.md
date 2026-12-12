@@ -8,7 +8,7 @@ rooost is a calm Kanban board with a time tracker on every card, plus a "You" pa
 
 - **Vitest tests cover only the pure logic** in `src/board/*.test.ts` (builders in `testWorkspace.ts`). There is no linter or formatter config. Run both `npm run build` and `npm test` to check a change. tsconfig is `strict`, with `noUnusedLocals` and `noUnusedParameters`, so unused imports break the build.
 - The code style seen in the files is Prettier-like: 2-space indent, single quotes, trailing commas and lines up to about 110 characters.
-- The project folder is **not a git repository**.
+- Git: this is a fork. Changes reach the live site when the upstream owner pulls them, and the Supabase project belongs to upstream, so database changes go in `supabase/*.sql` for them to run.
 - Add `?sample` to the URL to load a filled-in demo workspace that is never saved and has cloud sync turned off.
 
 ## Data model (`src/board/types.ts`)
@@ -27,6 +27,20 @@ Read `src/board/types.ts` for the types. `Workspace` holds `labels, boards, sess
 - **Habits** keep one `CheckIn` per tap or entry, never a running total (`habits.ts`). A day's value is the sum of its check-ins, or the latest one for number habits. A met day is a `'habit'` `WorkEvent` worth `HABIT_XP` (5). Habit events are not tasks: code that branches on `event.kind` must not treat "not time" as "task".
 - **Weekly consistency** (`consistency.ts`) is worked out from active days (any `WorkEvent` day) and `workspace.rest`. Nothing is stored, including rest tokens. The current week is never "missed".
 - **The away prompt** (`useAway.ts`) compares a `rooost.lastSeen` heartbeat with the running timer. It must stay disabled until the workspace has loaded, or the first heartbeat hides the gap.
+
+**Profile, journal and year plan** (`profile.ts`, `yearPlan.ts`, `ProfilePage.tsx`; plan in `docs/social-plan.md`):
+- **`workspace.profile` and `workspace.journal` are private.** They are never part of the widget summary, and won't be part of anything shared with circles.
+- **There is one daily entry per day,** found with `entryForDay`, where the latest `updatedAt` wins. Written days count as active days for the weekly streak (`journalDays`).
+- **`planYear` is pure and reuses things by name** (`sameName`, archived skills included). It reports anything past a limit as `'limit'` and never drops it silently. It's applied as one `applyYearPlan` action, so a single undo takes it all back.
+- **The view slider has 3 positions** (`.views` at 300% width). The small Timeline/Calendar slider overrides it back to 2.
+
+**Widgets** (`?widget` page, `widget.ts`, `widgetCloud.ts`, `useWidgets.ts`, `supabase/widget.sql`):
+- **Widgets never write the workspace.** The app writes a small `WidgetSummary` to `widget_summaries`. Widgets read it with `widget_feed(token)` and ask for changes with `widget_submit(token, action)`, which go into `widget_inbox`.
+- **The app applies the inbox itself.** It deletes the rows it's taking (so two tabs can't both apply one), checks each with `readWidgetAction` (inbox rows are untrusted), turns it into ordinary actions with `planWidgetAction`, and dispatches them.
+- **Applying a request twice must do nothing.** The request id becomes the card or check-in id. A request older than the running timer must never stop or replace it.
+- **Tokens are 32 random bytes in the URL fragment (`/?widget#t=…`).** Only their SHA-256 is stored. Widgets can add and change things, never delete.
+- **Adding a widget action** means updating the `WidgetAction` type, `readWidgetAction`, `planWidgetAction`, `withPending`, and the allowed list in `widget_submit` in `widget.sql`.
+- **The SQL runs on the upstream owner's Supabase project.** If it isn't there yet, the app shows "not set up" (`WidgetsNotSetUp`).
 
 Rules that hold everywhere:
 - **Cards live in `board.cards`. Their order and column come from `column.cardIds`.** Each card id must sit in exactly one column. The validators in `repository.ts` and `transfer.ts` enforce this.
@@ -55,7 +69,7 @@ Rules that hold everywhere:
 5. If you add a field to the model, update **three places**:
    - the type in `types.ts`
    - `withCurrentFields` in `repository.ts`, to fill in the new field when older data is loaded
-   - `readCard`, `readBoard` or `readSession` in `transfer.ts`, to validate imports. Bump `FORMAT_VERSION` if the change breaks old files.
+   - `readCard`, `readBoard` or `readSession` in `transfer.ts`, to validate imports. Bump `FORMAT_VERSION` if the change breaks old files (it's 6 now).
 
 ## Persistence and sync
 

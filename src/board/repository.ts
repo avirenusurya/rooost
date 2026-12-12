@@ -1,6 +1,15 @@
 import { DEFAULT_LABELS } from './labels';
 import { readBoard } from './transfer';
-import { createWorkspace, defaultRest, emptyExtras, withDoneColumn, type RestSettings, type Workspace } from './types';
+import {
+  createWorkspace,
+  defaultProfile,
+  defaultRest,
+  emptyExtras,
+  withDoneColumn,
+  type Profile,
+  type RestSettings,
+  type Workspace,
+} from './types';
 
 /**
  * Everything the app knows about persistence. To move to Supabase, write a
@@ -68,9 +77,16 @@ function withCurrentFields(workspace: Workspace): Workspace {
     habits: Array.isArray(workspace.habits) ? workspace.habits : [],
     checkIns: Array.isArray(workspace.checkIns) ? workspace.checkIns : [],
     rest: isRest(workspace.rest) ? workspace.rest : defaultRest(),
+    profile: isProfile(workspace.profile) ? workspace.profile : defaultProfile(),
+    journal: Array.isArray(workspace.journal) ? workspace.journal : [],
     activeBoardId: known ? workspace.activeBoardId : workspace.boards[0].id,
     boards: workspace.boards.map((board) => withDoneColumn({ ...board, color: board.color ?? 'green' })),
   };
+}
+
+function isProfile(value: unknown): value is Profile {
+  const profile = value as Profile | null;
+  return typeof profile === 'object' && profile !== null && typeof profile.name === 'string' && typeof profile.emoji === 'string';
 }
 
 function isRest(value: unknown): value is RestSettings {

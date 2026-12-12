@@ -24,6 +24,7 @@ import { useNow, useTimerApi } from '../board/timerContext';
 import { activeDaysOf, consistency } from '../board/consistency';
 import { STARTER_HABITS } from '../board/habits';
 import { FREE_BOARD_ID } from '../board/manual';
+import { journalDays } from '../board/profile';
 import { activePins, isCardDone, type Card, type Habit, type Session, type Workspace } from '../board/types';
 import { pendingXp, xpByWeek, type XpModel } from '../board/xp';
 import { ConsistencyPanel } from './ConsistencyPanel';
@@ -216,7 +217,10 @@ export function YouPage({
 
   const today = new Date(now);
   const todaySeconds = overall.get(toDateKey(today)) ?? 0;
-  const pastActive = useMemo(() => activeDaysOf(xp.events), [xp.events]);
+  const pastActive = useMemo(
+    () => new Set([...activeDaysOf(xp.events), ...journalDays(workspace.journal)]),
+    [xp.events, workspace.journal],
+  );
   const runningToday = todaySeconds > 0 && !pastActive.has(toDateKey(today));
   const weekly = useMemo(() => {
     const days = runningToday ? new Set([...pastActive, toDateKey(new Date(now))]) : pastActive;

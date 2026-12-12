@@ -88,6 +88,30 @@ export type Habit = {
 /** One tap or entry for a habit on a day. A day's value is the sum (count, check) or the latest (number). */
 export type CheckIn = { id: string; habitId: string; day: string; value: number; at: number };
 
+/** Who you are, for the Profile page. Private: it syncs with your workspace and nowhere else. */
+export type Profile = {
+  name: string;
+  emoji: string;
+  bio: string;
+  /** A word to steer the year by. */
+  word: string;
+  /** Who you want to be by December. */
+  intention: string;
+};
+
+export type JournalEntry = {
+  id: string;
+  day: string;
+  /** A daily entry, or a monthly check-in for one life area (a skill). */
+  kind: 'day' | 'area';
+  areaId?: string;
+  text: string;
+  prompts: { win?: string; lesson?: string; grateful?: string };
+  /** Area check-ins: how it went, 1 to 5. */
+  rating?: number;
+  updatedAt: number;
+};
+
 /** Days that never count against you. */
 export type RestSettings = {
   /** Weekdays off, 0 = Sunday … 6 = Saturday. */
@@ -171,6 +195,8 @@ export type Workspace = {
   habits: Habit[];
   checkIns: CheckIn[];
   rest: RestSettings;
+  profile: Profile;
+  journal: JournalEntry[];
 };
 
 export function uid(): string {
@@ -199,8 +225,24 @@ export function createWorkspace(): Workspace {
 }
 
 /** The parts of a workspace added for skills and goals, empty. */
-export function emptyExtras(): Pick<Workspace, 'skills' | 'goals' | 'finishedArchive' | 'habits' | 'checkIns' | 'rest'> {
-  return { skills: [], goals: [], finishedArchive: [], habits: [], checkIns: [], rest: defaultRest() };
+export function emptyExtras(): Pick<
+  Workspace,
+  'skills' | 'goals' | 'finishedArchive' | 'habits' | 'checkIns' | 'rest' | 'profile' | 'journal'
+> {
+  return {
+    skills: [],
+    goals: [],
+    finishedArchive: [],
+    habits: [],
+    checkIns: [],
+    rest: defaultRest(),
+    profile: defaultProfile(),
+    journal: [],
+  };
+}
+
+export function defaultProfile(): Profile {
+  return { name: '', emoji: '🌱', bio: '', word: '', intention: '' };
 }
 
 export function defaultRest(): RestSettings {

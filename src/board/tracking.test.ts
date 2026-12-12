@@ -206,7 +206,7 @@ describe('weekly consistency (B1, B8)', () => {
 });
 
 describe('importing habits', () => {
-  const empty: ImportData = { boards: [], sessions: [], labels: [], skills: [], goals: [], finishedArchive: [], habits: [], checkIns: [], rest: null };
+  const empty: ImportData = { boards: [], sessions: [], labels: [], skills: [], goals: [], finishedArchive: [], habits: [], checkIns: [], rest: null, profile: null, journal: [] };
 
   it('folds a same-named habit into yours and adds each check-in once', () => {
     const workspace = workspaceWith([], [], { habits: [habit('mine', { name: 'Water' })], checkIns: [tap('mine', '2026-03-01')] });

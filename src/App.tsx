@@ -58,6 +58,11 @@ import { HabitDialog } from './components/HabitDialog';
 import { RestDaysDialog } from './components/ConsistencyPanel';
 import { activeHabits, MAX_HABITS, type STARTER_HABITS } from './board/habits';
 import { useAway } from './board/useAway';
+import { useWidgets } from './board/useWidgets';
+import { WidgetsDialog } from './components/WidgetsDialog';
+import { ProfilePage } from './components/ProfilePage';
+import { YearPlanDialog } from './components/YearPlanDialog';
+import { yearToPlan } from './board/yearPlan';
 import { TagManager } from './components/TagManager';
 import { Tour, type TourView } from './components/Tour';
 import { YouPage } from './components/YouPage';
@@ -171,6 +176,9 @@ function ViewSlider({ view, onChange }: { view: TourView; onChange: (view: TourV
       <button type="button" aria-pressed={view === 'you'} onClick={() => onChange('you')}>
         You
       </button>
+      <button type="button" aria-pressed={view === 'profile'} onClick={() => onChange('profile')}>
+        Profile
+      </button>
     </div>
   );
 }
@@ -255,6 +263,8 @@ export default function App() {
   const [logTime, setLogTime] = useState<LogTimeStart | null>(null);
   const [habitEditor, setHabitEditor] = useState<{ habit: Habit | null; starter?: (typeof STARTER_HABITS)[number] } | null>(null);
   const [editingRest, setEditingRest] = useState(false);
+  const [editingWidgets, setEditingWidgets] = useState(false);
+  const [planningYear, setPlanningYear] = useState(false);
   /** null: closed. 'new': a new goal. Otherwise the goal being edited. */
   const [goalEditor, setGoalEditor] = useState<Goal | 'new' | null>(null);
   const [openGoalId, setOpenGoalId] = useState<string | null>(null);
@@ -407,8 +417,16 @@ export default function App() {
   const xp = useMemo(
     () => (workspace ? computeXp(workspace) : null),
     // XP depends only on these; the open board or a running timer doesn't change it.
-    [workspace?.boards, workspace?.sessions, workspace?.skills, workspace?.finishedArchive],
+    [workspace?.boards, workspace?.sessions, workspace?.skills, workspace?.finishedArchive, workspace?.habits, workspace?.checkIns],
   );
+  const widgets = useWidgets({
+    userId: cloud.user?.id ?? null,
+    enabled: cloudEnabled && !previewing && !showingSample,
+    workspace,
+    events: xp?.events ?? null,
+    dispatch,
+    notify,
+  });
   const skillsApi: SkillsApi = useMemo(
     () => ({ skills: skills ?? [], index: new SkillIndex(skills ?? []), gamify }),
     [skills, gamify],
@@ -1013,6 +1031,7 @@ export default function App() {
                   { label: 'Edit tags', onSelect: () => setEditingTags(true) },
                   { label: 'Skills', onSelect: () => setEditingSkills(true) },
                   { label: 'Log time', onSelect: () => setLogTime({ mode: 'new' }) },
+                  { label: 'Widgets', onSelect: () => setEditingWidgets(true) },
                   ...(showingSample
                     ? []
                     : [
@@ -1062,6 +1081,19 @@ export default function App() {
                 }}
                 onEditRest={() => setEditingRest(true)}
               />
+              </WhenShown>
+            </div>
+            <div className="view" inert={view !== 'profile'}>
+              <WhenShown active={view === 'profile'}>
+                <ProfilePage
+                  workspace={workspace}
+                  xp={xp}
+                  active={view === 'profile'}
+                  onSetProfile={(patch) => dispatch({ type: 'setProfile', patch })}
+                  onSaveJournal={(entry) => dispatch({ type: 'saveJournal', entry })}
+                  onDeleteJournal={(entry) => dispatchWithUndo({ type: 'deleteJournal', id: entry.id }, 'Journal entry deleted')}
+                  onPlanYear={() => setPlanningYear(true)}
+                />
               </WhenShown>
             </div>
           </div>
@@ -1304,6 +1336,35 @@ export default function App() {
               setHabitEditor(null);
               dispatchWithUndo({ type: 'deleteHabit', id: habit.id }, `Deleted ${habit.name}`);
             }}
+          />
+        )}
+
+        {planningYear && (
+          <YearPlanDialog
+            workspace={workspace}
+            year={yearToPlan()}
+            onClose={() => setPlanningYear(false)}
+            onCreate={(plan) => {
+              setPlanningYear(false);
+              const made = plan.skills.length + plan.goals.length + plan.habits.length;
+              dispatchWithUndo(
+                { type: 'applyYearPlan', skills: plan.skills, goals: plan.goals, habits: plan.habits, profile: plan.profile },
+                made > 0 ? `Your year is set up: ${made} new ${made === 1 ? 'thing' : 'things'}` : 'Saved your word and intention',
+              );
+            }}
+          />
+        )}
+
+        {editingWidgets && (
+          <WidgetsDialog
+            signedIn={Boolean(cloud.user)}
+            state={widgets.state}
+            onSignIn={() => {
+              setEditingWidgets(false);
+              setSigningIn(true);
+            }}
+            onChanged={() => void widgets.refresh()}
+            onClose={() => setEditingWidgets(false)}
           />
         )}
 
