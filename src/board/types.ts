@@ -197,7 +197,15 @@ export type Workspace = {
   rest: RestSettings;
   profile: Profile;
   journal: JournalEntry[];
+  /**
+   * Which of your skills count toward each circle's shared goal (by its database id).
+   * No skills means all your work counts. Kept with the workspace so every device
+   * publishes the same number.
+   */
+  circleLinks: CircleLink[];
 };
+
+export type CircleLink = { goalId: string; skillIds: string[] };
 
 export function uid(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -227,7 +235,7 @@ export function createWorkspace(): Workspace {
 /** The parts of a workspace added for skills and goals, empty. */
 export function emptyExtras(): Pick<
   Workspace,
-  'skills' | 'goals' | 'finishedArchive' | 'habits' | 'checkIns' | 'rest' | 'profile' | 'journal'
+  'skills' | 'goals' | 'finishedArchive' | 'habits' | 'checkIns' | 'rest' | 'profile' | 'journal' | 'circleLinks'
 > {
   return {
     skills: [],
@@ -238,6 +246,7 @@ export function emptyExtras(): Pick<
     rest: defaultRest(),
     profile: defaultProfile(),
     journal: [],
+    circleLinks: [],
   };
 }
 

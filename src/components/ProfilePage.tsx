@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { activeDaysOf, consistency } from '../board/consistency';
 import { dateFromKey, toDateKey } from '../board/dates';
 import { goalProgress, goalsOfYear } from '../board/goals';
@@ -27,6 +27,8 @@ type ProfilePageProps = {
   onSaveJournal: (entry: JournalEntry) => void;
   onDeleteJournal: (entry: JournalEntry) => void;
   onPlanYear: () => void;
+  /** The Circles panel, which App owns because it talks to the database. */
+  circles: ReactNode;
 };
 
 const longDay = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -37,7 +39,7 @@ const PROMPTS = [
   { key: 'grateful', label: 'Grateful for' },
 ] as const;
 
-export function ProfilePage({ workspace, xp, active, onSetProfile, onSaveJournal, onDeleteJournal, onPlanYear }: ProfilePageProps) {
+export function ProfilePage({ workspace, xp, active, onSetProfile, onSaveJournal, onDeleteJournal, onPlanYear, circles }: ProfilePageProps) {
   const now = useNow(active ? 60_000 : null);
   const today = new Date(now);
   const todayKey = toDateKey(today);
@@ -148,6 +150,8 @@ export function ProfilePage({ workspace, xp, active, onSetProfile, onSaveJournal
             </dl>
           </section>
         </div>
+
+        {circles}
 
         <JournalPanel
           key={todayKey}

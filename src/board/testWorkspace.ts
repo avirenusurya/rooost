@@ -51,6 +51,7 @@ export function workspaceWith(todo: Card[], done: Card[] = [], extra: Partial<Wo
     rest: defaultRest(),
     profile: defaultProfile(),
     journal: [],
+    circleLinks: [],
     skills: [],
     goals: [],
     finishedArchive: [],

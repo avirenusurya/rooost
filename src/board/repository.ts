@@ -79,6 +79,7 @@ function withCurrentFields(workspace: Workspace): Workspace {
     rest: isRest(workspace.rest) ? workspace.rest : defaultRest(),
     profile: isProfile(workspace.profile) ? workspace.profile : defaultProfile(),
     journal: Array.isArray(workspace.journal) ? workspace.journal : [],
+    circleLinks: Array.isArray(workspace.circleLinks) ? workspace.circleLinks : [],
     activeBoardId: known ? workspace.activeBoardId : workspace.boards[0].id,
     boards: workspace.boards.map((board) => withDoneColumn({ ...board, color: board.color ?? 'green' })),
   };

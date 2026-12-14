@@ -61,6 +61,9 @@ import { useAway } from './board/useAway';
 import { useWidgets } from './board/useWidgets';
 import { WidgetsDialog } from './components/WidgetsDialog';
 import { ProfilePage } from './components/ProfilePage';
+import { CirclesPanel } from './components/CirclesPanel';
+import { CircleDialog } from './components/CircleDialog';
+import { useCircles } from './board/useCircles';
 import { YearPlanDialog } from './components/YearPlanDialog';
 import { yearToPlan } from './board/yearPlan';
 import { TagManager } from './components/TagManager';
@@ -265,6 +268,9 @@ export default function App() {
   const [editingRest, setEditingRest] = useState(false);
   const [editingWidgets, setEditingWidgets] = useState(false);
   const [planningYear, setPlanningYear] = useState(false);
+  const [openCircleId, setOpenCircleId] = useState<string | null>(null);
+  const [profileSeen, setProfileSeen] = useState(false);
+  if (view === 'profile' && !profileSeen) setProfileSeen(true);
   /** null: closed. 'new': a new goal. Otherwise the goal being edited. */
   const [goalEditor, setGoalEditor] = useState<Goal | 'new' | null>(null);
   const [openGoalId, setOpenGoalId] = useState<string | null>(null);
@@ -427,6 +433,15 @@ export default function App() {
     dispatch,
     notify,
   });
+  const circles = useCircles({
+    userId: cloud.user?.id ?? null,
+    enabled: cloudEnabled && !previewing && !showingSample,
+    wanted: profileSeen,
+    workspace,
+    events: xp?.events ?? null,
+  });
+  const openCircle =
+    circles.state.status === 'ready' ? circles.state.circles.find((circle) => circle.id === openCircleId) ?? null : null;
   const skillsApi: SkillsApi = useMemo(
     () => ({ skills: skills ?? [], index: new SkillIndex(skills ?? []), gamify }),
     [skills, gamify],
@@ -1093,6 +1108,18 @@ export default function App() {
                   onSaveJournal={(entry) => dispatch({ type: 'saveJournal', entry })}
                   onDeleteJournal={(entry) => dispatchWithUndo({ type: 'deleteJournal', id: entry.id }, 'Journal entry deleted')}
                   onPlanYear={() => setPlanningYear(true)}
+                  circles={
+                    <CirclesPanel
+                      state={circles.state}
+                      signedIn={Boolean(cloud.user)}
+                      paused={previewing || showingSample}
+                      onSignIn={() => setSigningIn(true)}
+                      onRefresh={circles.refresh}
+                      onShareStats={circles.setShareStats}
+                      onOpenCircle={setOpenCircleId}
+                      notify={notify}
+                    />
+                  }
                 />
               </WhenShown>
             </div>
@@ -1336,6 +1363,22 @@ export default function App() {
               setHabitEditor(null);
               dispatchWithUndo({ type: 'deleteHabit', id: habit.id }, `Deleted ${habit.name}`);
             }}
+          />
+        )}
+
+        {openCircle && circles.state.status === 'ready' && xp && (
+          <CircleDialog
+            key={openCircle.id}
+            circle={openCircle}
+            me={circles.state.me}
+            goals={circles.state.goals}
+            workspace={workspace}
+            events={xp.events}
+            onSetLink={(goalId, skillIds) => dispatch({ type: 'setCircleLink', goalId, skillIds })}
+            onShareStats={circles.setShareStats}
+            onRefresh={circles.refresh}
+            onClose={() => setOpenCircleId(null)}
+            notify={notify}
           />
         )}
 

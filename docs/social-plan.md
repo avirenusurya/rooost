@@ -1,6 +1,6 @@
 # rooost: profile, year template, journal and circles
 
-Status: **Part 1 (private) is built** (backup format v6, tests in `src/board/profile.test.ts`). **Part 2 (social) is planned only.**
+Status: **Part 1 (private) is built** (backup format v6, tests in `src/board/profile.test.ts`). **Part 2 (social) is built** (`supabase/social.sql`, tested on local Postgres 14; app tested against a mocked Supabase). Changes from the sketch: shared-goal links are per skill only, the leaderboard numbers places 1–3 only, and circle profiles share name and emoji, never the bio.
 
 ## Part 1: private, no database changes
 

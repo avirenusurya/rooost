@@ -315,6 +315,7 @@ export function createSampleWorkspace(): Workspace {
     rest: { weekdays: [0], days: [], weeklyTarget: 4 },
     profile: { name: 'Sam', emoji: '🦊', bio: 'Potter, runner, slow reader.', word: 'Steady', intention: 'Ship the shop and run the half marathon.' },
     journal: sampleJournal(),
+    circleLinks: [],
   };
 }
 

@@ -84,6 +84,7 @@ export type WorkspaceAction =
   | { type: 'setProfile'; patch: Partial<Profile> }
   | { type: 'saveJournal'; entry: JournalEntry }
   | { type: 'deleteJournal'; id: string }
+  | { type: 'setCircleLink'; goalId: string; skillIds: string[] }
   | { type: 'applyYearPlan'; skills: Skill[]; goals: Goal[]; habits: Habit[]; profile: Partial<Profile> };
 
 function moved<T extends { id: string }>(list: T[], activeId: string, overId: string): T[] {
@@ -682,6 +683,12 @@ function changeWorkspace(
 
     case 'deleteJournal':
       return { ...workspace, journal: workspace.journal.filter((entry) => entry.id !== action.id) };
+
+    case 'setCircleLink': {
+      const others = workspace.circleLinks.filter((link) => link.goalId !== action.goalId);
+      const skillIds = [...new Set(action.skillIds)];
+      return { ...workspace, circleLinks: skillIds.length ? [...others, { goalId: action.goalId, skillIds }] : others };
+    }
 
     case 'applyYearPlan': {
       // Planned by planYear, which already skips anything you have; ids are checked again in case.

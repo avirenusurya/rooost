@@ -29,10 +29,18 @@ Read `src/board/types.ts` for the types. `Workspace` holds `labels, boards, sess
 - **The away prompt** (`useAway.ts`) compares a `rooost.lastSeen` heartbeat with the running timer. It must stay disabled until the workspace has loaded, or the first heartbeat hides the gap.
 
 **Profile, journal and year plan** (`profile.ts`, `yearPlan.ts`, `ProfilePage.tsx`; plan in `docs/social-plan.md`):
-- **`workspace.profile` and `workspace.journal` are private.** They are never part of the widget summary, and won't be part of anything shared with circles.
+- **`workspace.journal` and the rest of the profile are private.** Circles see only your profile name and emoji, and the widget summary has neither.
 - **There is one daily entry per day,** found with `entryForDay`, where the latest `updatedAt` wins. Written days count as active days for the weekly streak (`journalDays`).
 - **`planYear` is pure and reuses things by name** (`sameName`, archived skills included). It reports anything past a limit as `'limit'` and never drops it silently. It's applied as one `applyYearPlan` action, so a single undo takes it all back.
 - **The view slider has 3 positions** (`.views` at 300% width). The small Timeline/Calendar slider overrides it back to 2.
+
+**Circles** (`social.ts`, `socialCloud.ts`, `useCircles.ts`, `CirclesPanel.tsx`, `CircleDialog.tsx`, `supabase/social.sql`):
+- **The database enforces the rules,** not the app: RLS plus SECURITY DEFINER functions (`ensure_profile`, `create_circle`, `invite_by_code`, `accept_invite`, `leave_circle`). Joining always needs the invitee to accept. `invite_by_code` answers 'sent' for unknown codes, so codes can't be probed.
+- **Only numbers leave the device:** your name and emoji, this week's `WeekStats` (only with `share_stats` on), and your contribution to each shared goal. Never card titles, the journal or the bio.
+- **Which skills count toward a shared goal** is kept in `workspace.circleLinks` (synced, not exported), so every device publishes the same number. No skills means all your work counts.
+- **Nothing loads until the Profile tab is first shown,** and nothing is published during the sample or preview.
+- **The weekly board ranks active days, then XP, for the current Monday only.** Only places 1–3 get a number; nobody is shown as last (`rankWeek`).
+- **Realtime channel names must be unique per subscription** (`circle-<id>-<uid>`). Chat and Notes swap faster than an old channel closes.
 
 **Widgets** (`?widget` page, `widget.ts`, `widgetCloud.ts`, `useWidgets.ts`, `supabase/widget.sql`):
 - **Widgets never write the workspace.** The app writes a small `WidgetSummary` to `widget_summaries`. Widgets read it with `widget_feed(token)` and ask for changes with `widget_submit(token, action)`, which go into `widget_inbox`.

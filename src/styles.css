@@ -5827,3 +5827,437 @@ button.hm:hover {
 .journal-area {
   min-height: 26px;
 }
+
+/* ===== Circles: panel, chat, notes, weekly board, shared goals ===== */
+
+.circles,
+.circles-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.circles-empty {
+  align-items: flex-start;
+  color: var(--ink-2);
+}
+
+.circles-me {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.circles-code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+}
+
+.circles-code b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  user-select: all;
+}
+
+.circles-share {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.circles-share input {
+  margin-top: 3px;
+  accent-color: var(--green);
+}
+
+.circles-share > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.circles-invites,
+.circles-list,
+.people-list,
+.week-list,
+.shared-goal-people {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.circles-invites li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--green) 12%, var(--surface));
+}
+
+.circles-invite-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.circles-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.circles-item:hover {
+  background: var(--well);
+}
+
+.circles-item b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.circles-faces {
+  display: flex;
+  gap: 2px;
+  font-size: 16px;
+}
+
+.circle-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(680px, calc(100vw - 32px));
+  max-width: none;
+  height: min(720px, calc(100vh - 48px));
+}
+
+.circle-dialog[open] {
+  display: flex;
+}
+
+.circle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.circle-head h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.circle-tabs {
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+
+.circle-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ask-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+}
+
+.ask-bar span {
+  flex: 1;
+}
+
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.chat > .panel-empty {
+  flex: 1;
+}
+
+.chat-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.chat-item {
+  padding: 6px 8px;
+  border-radius: 10px;
+}
+
+.chat-item:hover {
+  background: var(--well);
+}
+
+.chat-item.is-pinned {
+  box-shadow: inset 3px 0 0 var(--green);
+}
+
+.chat--notes .chat-item {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+}
+
+.chat-day {
+  margin: 10px 0 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.chat-meta time {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.chat-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.chat-item:hover .chat-actions,
+.chat-item:focus-within .chat-actions,
+.chat--notes .chat-actions {
+  opacity: 1;
+}
+
+.chat-body {
+  margin: 2px 0 0 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.chat-compose textarea {
+  flex: 1;
+  resize: none;
+}
+
+.week-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.week-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1.6fr) repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  font-variant-numeric: tabular-nums;
+}
+
+.week-row.is-leader {
+  background: color-mix(in srgb, var(--green) 16%, var(--surface));
+}
+
+.week-row small {
+  color: var(--ink-2);
+}
+
+.week-place {
+  font-size: 18px;
+  text-align: center;
+}
+
+.week-who {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.week-days {
+  font-weight: 700;
+}
+
+.week-none {
+  grid-column: 3 / -1;
+  color: var(--ink-2);
+}
+
+.shared-goals {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shared-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.shared-goal-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.shared-goal-head span {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.shared-goal-people {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.shared-goal-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shared-goal-foot .goal-help {
+  flex: 1;
+}
+
+.shared-goal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shared-goal-form select {
+  width: auto;
+  flex: none;
+}
+
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.people-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 10px;
+}
+
+.people-list li:hover {
+  background: var(--well);
+}
+
+.people-owner {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--well-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.people-leave {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+@media (max-width: 720px) {
+  .circles-me {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .week-row {
+    grid-template-columns: 28px minmax(0, 1fr) repeat(2, auto);
+  }
+
+  .week-row > span:nth-child(5),
+  .week-row > span:nth-child(6) {
+    display: none;
+  }
+}
+
+/* A text box with its button beside it, not under it. */
+.circles form.field-row,
+.people form.field-row,
+.shared-goal-form .field-row {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.circles form.field-row .goal-input,
+.people form.field-row .goal-input,
+.shared-goal-form .field-row .goal-input:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.circles form.field-row .btn,
+.people form.field-row .btn,
+.shared-goal-form .field-row .btn,
+.shared-goal-form .field-row .year-target {
+  flex: none;
+}
