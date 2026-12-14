@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { formatClock, formatDuration } from '../board/dates';
+import { MAX_CARD_GOALS } from '../board/goals';
 import { dotColor, useLabels } from '../board/labels';
+import { activeSkills, MAX_CARD_SKILLS, useSkills } from '../board/skills';
 import { useNow, useTimerApi } from '../board/timerContext';
-import { isCardDone, uid, type Board, type Card, type ChecklistItem } from '../board/types';
+import { isCardDone, uid, type Board, type Card, type ChecklistItem, type Goal } from '../board/types';
 import { DatePicker } from './DatePicker';
 import { CloseIcon, PinIcon, PlayIcon, StopIcon, TrashIcon } from './Icons';
 import { PillSelect } from './PillSelect';
@@ -17,6 +19,9 @@ type CardSheetProps = {
   onMove: (columnId: string) => void;
   onTogglePin: () => void;
   onEditTags: () => void;
+  onEditSkills: () => void;
+  /** This year's goals that a card can be linked to. */
+  goals: Goal[];
   onDelete: () => void;
   onClose: () => void;
 };
@@ -36,10 +41,13 @@ export function CardSheet({
   onMove,
   onTogglePin,
   onEditTags,
+  onEditSkills,
+  goals,
   onDelete,
   onClose,
 }: CardSheetProps) {
   const labels = useLabels();
+  const { skills, index } = useSkills();
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(card.title);
   const [newItem, setNewItem] = useState('');
@@ -71,6 +79,14 @@ export function CardSheet({
 
   const toggleIn = <T,>(list: T[], value: T) =>
     list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+
+  const ownSkills = card.skillIds ?? [];
+  const viaTags = index.fromTags(card);
+  // Archived skills stay on cards that have them, but can't be picked again.
+  const pickable = skills.filter((skill) => !skill.archived || ownSkills.includes(skill.id) || viaTags.has(skill.id));
+  const skillsFull = ownSkills.length >= MAX_CARD_SKILLS;
+  const ownGoals = card.goalIds ?? [];
+  const goalsFull = ownGoals.length >= MAX_CARD_GOALS;
 
   return (
     <dialog
@@ -189,6 +205,80 @@ export function CardSheet({
             {labels.length === 0 && <span className="field-empty">No tags yet</span>}
           </div>
         </div>
+
+        <div className="field">
+          <span className="field-label">
+            Skills
+            {skillsFull && <span className="field-count">Up to {MAX_CARD_SKILLS}</span>}
+            <button type="button" className="field-action" onClick={onEditSkills}>
+              Edit skills
+            </button>
+          </span>
+          <div className="field-row">
+            {pickable.map((skill) => {
+              const on = ownSkills.includes(skill.id);
+              const via = viaTags.get(skill.id);
+              const viaName = via && labels.find((label) => label.id === via)?.name;
+              if (via && !on) {
+                return (
+                  <span
+                    key={skill.id}
+                    className="chip chip--well chip--via"
+                    title={`Counts because of the tag “${viaName ?? 'deleted tag'}”`}
+                  >
+                    {skill.icon ? <span aria-hidden="true">{skill.icon}</span> : <i style={{ background: dotColor(skill.color) }} />}
+                    {skill.name}
+                    <small>via {viaName ?? 'tag'}</small>
+                  </span>
+                );
+              }
+              return (
+                <button
+                  key={skill.id}
+                  type="button"
+                  className={on ? 'chip chip--well is-on' : 'chip chip--well'}
+                  aria-pressed={on}
+                  disabled={!on && skillsFull}
+                  onClick={() => onChange({ skillIds: toggleIn(ownSkills, skill.id) })}
+                >
+                  {skill.icon ? <span aria-hidden="true">{skill.icon}</span> : <i style={{ background: dotColor(skill.color) }} />}
+                  {skill.name}
+                </button>
+              );
+            })}
+            {activeSkills(skills).length === 0 && (
+              <button type="button" className="chip chip--well" onClick={onEditSkills}>
+                Add your first skill
+              </button>
+            )}
+          </div>
+        </div>
+
+        {goals.length > 0 && (
+          <div className="field">
+            <span className="field-label">
+              Counts toward
+              {goalsFull && <span className="field-count">Up to {MAX_CARD_GOALS}</span>}
+            </span>
+            <div className="field-row">
+              {goals.map((goal) => {
+                const on = ownGoals.includes(goal.id);
+                return (
+                  <button
+                    key={goal.id}
+                    type="button"
+                    className={on ? 'chip chip--well is-on' : 'chip chip--well'}
+                    aria-pressed={on}
+                    disabled={!on && goalsFull}
+                    onClick={() => onChange({ goalIds: toggleIn(ownGoals, goal.id) })}
+                  >
+                    {goal.title}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="field">
           <label className="field-label" htmlFor="card-due">

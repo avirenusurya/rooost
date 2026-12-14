@@ -45,6 +45,12 @@ function stepsFor(returning: boolean): Step[] {
       text: 'Darker means more time. Click a day to see what you worked on.',
     },
     {
+      target: '.panel--skills',
+      view: 'you',
+      title: 'Grow your skills',
+      text: 'Link cards to skills like Health or Craft. Finishing them and tracking time levels them up, and your yearly goals fill as you go.',
+    },
+    {
       target: '.panel--coming',
       view: 'you',
       title: 'Deadlines from every board',

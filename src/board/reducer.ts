@@ -7,8 +7,15 @@ import {
   type Board,
   type BoardColor,
   type Card,
+  type FinishedRecord,
+  type CheckIn,
+  type Goal,
+  type Habit,
+  type RestSettings,
+  type GoalEntry,
   type Label,
   type Session,
+  type Skill,
   type Workspace,
 } from './types';
 
@@ -30,7 +37,8 @@ export type BoardAction =
   | { type: 'moveCard'; cardId: string; toColumnId: string; index: number; at: number }
   | { type: 'duplicateCard'; sourceId: string; card: Card; at: number }
   | { type: 'sortColumnByDue'; id: string }
-  | { type: 'clearDone' };
+  | { type: 'clearDone' }
+  | { type: 'setDefaultSkills'; skillIds: string[] };
 
 export type WorkspaceAction =
   | { type: 'replaceAll'; workspace: Workspace }
@@ -48,7 +56,29 @@ export type WorkspaceAction =
   | { type: 'stopTimer'; sessionId: string; at: number; seconds?: number }
   | { type: 'discardTimer' }
   | { type: 'deleteSession'; id: string }
-  | { type: 'keepTimer'; at: number };
+  | { type: 'keepTimer'; at: number }
+  | { type: 'addSkill'; skill: Skill }
+  | { type: 'updateSkill'; id: string; patch: Partial<Omit<Skill, 'id'>> }
+  | { type: 'deleteSkill'; id: string }
+  | { type: 'moveSkill'; activeId: string; overId: string }
+  | { type: 'markCelebrated'; levels: Record<string, number> }
+  | { type: 'addGoal'; goal: Goal }
+  | { type: 'updateGoal'; id: string; patch: Partial<Omit<Goal, 'id'>> }
+  | { type: 'deleteGoal'; id: string }
+  | { type: 'moveGoal'; activeId: string; overId: string }
+  | { type: 'addGoalEntry'; goalId: string; entry: GoalEntry }
+  | { type: 'deleteGoalEntry'; goalId: string; entryId: string }
+  | { type: 'markGoalsCelebrated'; ids: string[] }
+  | { type: 'carryOverGoals'; goals: Goal[]; relink: [string, string][] }
+  | { type: 'addSession'; session: Session }
+  | { type: 'updateSession'; id: string; patch: Pick<Session, 'startedAt' | 'endedAt' | 'seconds'> }
+  | { type: 'addHabit'; habit: Habit }
+  | { type: 'updateHabit'; id: string; patch: Partial<Omit<Habit, 'id'>> }
+  | { type: 'deleteHabit'; id: string }
+  | { type: 'moveHabit'; activeId: string; overId: string }
+  | { type: 'addCheckIn'; checkIn: CheckIn }
+  | { type: 'removeCheckIns'; ids: string[] }
+  | { type: 'setRest'; rest: RestSettings };
 
 function moved<T extends { id: string }>(list: T[], activeId: string, overId: string): T[] {
   const from = list.findIndex((item) => item.id === activeId);
@@ -145,16 +175,20 @@ function changeBoard(board: Board, action: Exclude<BoardAction, { type: 'replace
       return columns === board.columns ? board : { ...board, columns };
     }
 
-    case 'addCard':
+    case 'addCard': {
+      // A board's default skills are copied in once; the card owns them from then on.
+      const card =
+        action.card.skillIds?.length || !board.defaultSkillIds?.length
+          ? action.card
+          : { ...action.card, skillIds: [...board.defaultSkillIds] };
       return {
         ...board,
-        cards: { ...board.cards, [action.card.id]: action.card },
+        cards: { ...board.cards, [card.id]: card },
         columns: board.columns.map((column) =>
-          column.id === action.columnId
-            ? { ...column, cardIds: [...column.cardIds, action.card.id] }
-            : column,
+          column.id === action.columnId ? { ...column, cardIds: [...column.cardIds, card.id] } : column,
         ),
       };
+    }
 
     case 'updateCard': {
       const card = board.cards[action.id];
@@ -219,7 +253,67 @@ function changeBoard(board: Board, action: Exclude<BoardAction, { type: 'replace
         columns: board.columns.map((column) => (column === done ? { ...column, cardIds: [] } : column)),
       };
     }
+
+    case 'setDefaultSkills':
+      return { ...board, defaultSkillIds: action.skillIds };
   }
+}
+
+/**
+ * Finished cards that disappear (deleted, cleared from Done, or on a deleted board)
+ * are written to the archive, so their XP and goal progress survive. A card that
+ * only moved to another board keeps its id, so it isn't archived.
+ */
+function archiveFinished(before: Workspace, after: Workspace): Workspace {
+  if (before.boards === after.boards) return after;
+  const remaining = new Set<string>();
+  for (const board of after.boards) for (const id of Object.keys(board.cards)) remaining.add(id);
+
+  const records: FinishedRecord[] = [];
+  for (const board of before.boards) {
+    for (const id of doneColumnOf(board)?.cardIds ?? []) {
+      const card = board.cards[id];
+      if (!card || remaining.has(id)) continue;
+      records.push({
+        cardId: card.id,
+        boardId: board.id,
+        cardTitle: card.title,
+        boardTitle: board.title,
+        ...(card.doneAt === undefined ? {} : { doneAt: card.doneAt }),
+        skillIds: card.skillIds ?? [],
+        labelIds: card.labelIds,
+        goalIds: card.goalIds ?? [],
+        checkedItems: card.checklist.filter((item) => item.done).length,
+      });
+    }
+  }
+  if (records.length === 0) return after;
+  const known = new Set(after.finishedArchive.map((record) => record.cardId));
+  const fresh = records.filter((record) => !known.has(record.cardId));
+  return fresh.length === 0 ? after : { ...after, finishedArchive: [...after.finishedArchive, ...fresh] };
+}
+
+function withoutId(ids: string[] | undefined, id: string): string[] | undefined {
+  return ids?.includes(id) ? ids.filter((item) => item !== id) : ids;
+}
+
+/** Changes every card on every board, keeping boards and cards that didn't change. */
+function mapCards(workspace: Workspace, change: (card: Card) => Card): Workspace {
+  let changedAny = false;
+  const boards = workspace.boards.map((board) => {
+    let cards: Record<string, Card> | null = null;
+    for (const [id, card] of Object.entries(board.cards)) {
+      const next = change(card);
+      if (next !== card) {
+        cards ??= { ...board.cards };
+        cards[id] = next;
+      }
+    }
+    if (!cards) return board;
+    changedAny = true;
+    return { ...board, cards };
+  });
+  return changedAny ? { ...workspace, boards } : workspace;
 }
 
 /** Keeps the card's id, so its hours and any running timer come along with it. */
@@ -304,6 +398,8 @@ function finishTimer(
     endedAt: timer.startedAt + kept * 1000,
     seconds: kept,
     labelIds: found?.card.labelIds ?? [],
+    skillIds: found?.card.skillIds ?? [],
+    goalIds: found?.card.goalIds ?? [],
   };
   return { ...workspace, timer: null, sessions: [...workspace.sessions, session] };
 }
@@ -314,7 +410,13 @@ export function workspaceReducer(
 ): Workspace | null {
   if (action.type === 'replaceAll') return action.workspace;
   if (!workspace) return workspace;
+  return archiveFinished(workspace, changeWorkspace(workspace, action));
+}
 
+function changeWorkspace(
+  workspace: Workspace,
+  action: Exclude<WorkspaceAction, { type: 'replaceAll' }>,
+): Workspace {
   switch (action.type) {
     case 'board':
       return {
@@ -415,5 +517,170 @@ export function workspaceReducer(
       return workspace.timer
         ? { ...workspace, timer: { ...workspace.timer, checkedAt: action.at } }
         : workspace;
+
+    case 'addSkill':
+      return { ...workspace, skills: [...workspace.skills, action.skill] };
+
+    case 'updateSkill': {
+      const skills = workspace.skills.map((skill) =>
+        skill.id === action.id ? { ...skill, ...action.patch } : skill,
+      );
+      // An archived skill stops being handed to new cards.
+      if (!action.patch.archived) return { ...workspace, skills };
+      return {
+        ...workspace,
+        skills,
+        boards: workspace.boards.map((board) =>
+          board.defaultSkillIds?.includes(action.id)
+            ? { ...board, defaultSkillIds: withoutId(board.defaultSkillIds, action.id) }
+            : board,
+        ),
+      };
+    }
+
+    case 'deleteSkill': {
+      // Snapshots on sessions and the archive keep the id; it's simply no longer known.
+      const unlinked = mapCards(workspace, (card) =>
+        card.skillIds?.includes(action.id) ? { ...card, skillIds: withoutId(card.skillIds, action.id) } : card,
+      );
+      return {
+        ...unlinked,
+        skills: workspace.skills.filter((skill) => skill.id !== action.id),
+        boards: unlinked.boards.map((board) =>
+          board.defaultSkillIds?.includes(action.id)
+            ? { ...board, defaultSkillIds: withoutId(board.defaultSkillIds, action.id) }
+            : board,
+        ),
+        goals: workspace.goals.map((goal) =>
+          goal.sources.skillIds.includes(action.id)
+            ? { ...goal, sources: { ...goal.sources, skillIds: withoutId(goal.sources.skillIds, action.id)! } }
+            : goal,
+        ),
+      };
+    }
+
+    case 'moveSkill': {
+      const skills = moved(workspace.skills, action.activeId, action.overId);
+      return skills === workspace.skills ? workspace : { ...workspace, skills };
+    }
+
+    case 'markCelebrated': {
+      let changed = false;
+      const skills = workspace.skills.map((skill) => {
+        const level = action.levels[skill.id];
+        if (level === undefined || level <= skill.celebratedLevel) return skill;
+        changed = true;
+        return { ...skill, celebratedLevel: level };
+      });
+      return changed ? { ...workspace, skills } : workspace;
+    }
+
+    case 'addGoal':
+      return { ...workspace, goals: [...workspace.goals, action.goal] };
+
+    case 'updateGoal':
+      return {
+        ...workspace,
+        goals: workspace.goals.map((goal) => (goal.id === action.id ? { ...goal, ...action.patch } : goal)),
+      };
+
+    case 'deleteGoal': {
+      const unlinked = mapCards(workspace, (card) =>
+        card.goalIds?.includes(action.id) ? { ...card, goalIds: withoutId(card.goalIds, action.id) } : card,
+      );
+      return { ...unlinked, goals: workspace.goals.filter((goal) => goal.id !== action.id) };
+    }
+
+    case 'moveGoal': {
+      const goals = moved(workspace.goals, action.activeId, action.overId);
+      return goals === workspace.goals ? workspace : { ...workspace, goals };
+    }
+
+    case 'addGoalEntry':
+      return {
+        ...workspace,
+        goals: workspace.goals.map((goal) =>
+          goal.id === action.goalId ? { ...goal, entries: [...goal.entries, action.entry] } : goal,
+        ),
+      };
+
+    case 'deleteGoalEntry':
+      return {
+        ...workspace,
+        goals: workspace.goals.map((goal) =>
+          goal.id === action.goalId
+            ? { ...goal, entries: goal.entries.filter((entry) => entry.id !== action.entryId) }
+            : goal,
+        ),
+      };
+
+    case 'addSession':
+      if (workspace.sessions.some((session) => session.id === action.session.id)) return workspace;
+      return { ...workspace, sessions: [...workspace.sessions, action.session] };
+
+    case 'updateSession':
+      return {
+        ...workspace,
+        sessions: workspace.sessions.map((session) =>
+          session.id === action.id ? { ...session, ...action.patch, manual: true } : session,
+        ),
+      };
+
+    case 'addHabit':
+      return { ...workspace, habits: [...workspace.habits, action.habit] };
+
+    case 'updateHabit':
+      return {
+        ...workspace,
+        habits: workspace.habits.map((habit) => (habit.id === action.id ? { ...habit, ...action.patch } : habit)),
+      };
+
+    case 'deleteHabit':
+      // Its check-ins go too, so its XP and active days disappear with it. Undo brings both back.
+      return {
+        ...workspace,
+        habits: workspace.habits.filter((habit) => habit.id !== action.id),
+        checkIns: workspace.checkIns.filter((checkIn) => checkIn.habitId !== action.id),
+      };
+
+    case 'moveHabit': {
+      const habits = moved(workspace.habits, action.activeId, action.overId);
+      return habits === workspace.habits ? workspace : { ...workspace, habits };
+    }
+
+    case 'addCheckIn':
+      if (!workspace.habits.some((habit) => habit.id === action.checkIn.habitId)) return workspace;
+      return { ...workspace, checkIns: [...workspace.checkIns, action.checkIn] };
+
+    case 'removeCheckIns': {
+      const ids = new Set(action.ids);
+      return { ...workspace, checkIns: workspace.checkIns.filter((checkIn) => !ids.has(checkIn.id)) };
+    }
+
+    case 'setRest':
+      return { ...workspace, rest: action.rest };
+
+    case 'markGoalsCelebrated': {
+      const ids = new Set(action.ids);
+      if (!workspace.goals.some((goal) => ids.has(goal.id) && !goal.celebrated)) return workspace;
+      return {
+        ...workspace,
+        goals: workspace.goals.map((goal) => (ids.has(goal.id) ? { ...goal, celebrated: true } : goal)),
+      };
+    }
+
+    case 'carryOverGoals': {
+      // Unfinished cards move to the new year's copy. Finished ones keep the old link,
+      // so last year's review stays right.
+      const relink = new Map(action.relink);
+      const finished = new Set(
+        workspace.boards.flatMap((board) => doneColumnOf(board)?.cardIds ?? []),
+      );
+      const relinked = mapCards(workspace, (card) => {
+        if (finished.has(card.id) || !card.goalIds?.some((id) => relink.has(id))) return card;
+        return { ...card, goalIds: card.goalIds.map((id) => relink.get(id) ?? id) };
+      });
+      return { ...relinked, goals: [...workspace.goals, ...action.goals] };
+    }
   }
 }

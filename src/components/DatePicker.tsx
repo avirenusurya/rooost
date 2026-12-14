@@ -7,6 +7,9 @@ type DatePickerProps = {
   id?: string;
   value: string | null;
   onChange: (key: string) => void;
+  /** Days outside min..max (YYYY-MM-DD, both optional) can't be picked. */
+  min?: string;
+  max?: string;
 };
 
 const DAYS_SHOWN = 42;
@@ -36,7 +39,7 @@ function stepKey(key: string, days: number) {
 }
 
 /** A browser's own calendar can't be styled, so this one is drawn by the app. */
-export function DatePicker({ id, value, onChange }: DatePickerProps) {
+export function DatePicker({ id, value, onChange, min, max }: DatePickerProps) {
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(() => new Date());
   const [focusKey, setFocusKey] = useState(value ?? dateKeyFromToday(0));
@@ -73,7 +76,10 @@ export function DatePicker({ id, value, onChange }: DatePickerProps) {
     setOpen(true);
   };
 
+  const allowed = (key: string) => (!min || key >= min) && (!max || key <= max);
+
   const pick = (key: string) => {
+    if (!allowed(key)) return;
     close();
     trigger.current?.focus();
     onChange(key);
@@ -156,6 +162,7 @@ export function DatePicker({ id, value, onChange }: DatePickerProps) {
                   tabIndex={key === focusKey ? 0 : -1}
                   aria-label={`${weekdayName.format(day)}, ${dateText.format(day)}`}
                   aria-pressed={key === value}
+                  disabled={!allowed(key)}
                   className={[
                     'date-day',
                     day.getMonth() !== first.getMonth() && 'is-outside',
@@ -172,7 +179,7 @@ export function DatePicker({ id, value, onChange }: DatePickerProps) {
             })}
           </div>
           <div className="date-foot">
-            <button type="button" className="btn btn--plain btn--small" onClick={() => pick(today)}>
+            <button type="button" className="btn btn--plain btn--small" disabled={!allowed(today)} onClick={() => pick(today)}>
               Today
             </button>
           </div>
