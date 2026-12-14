@@ -406,8 +406,16 @@ export default function App() {
   const skills = workspace?.skills;
   const xp = useMemo(
     () => (workspace ? computeXp(workspace) : null),
-    // XP depends only on these; the open board or a running timer doesn't change it.
-    [workspace?.boards, workspace?.sessions, workspace?.skills, workspace?.finishedArchive],
+    // XP depends only on these (habit XP comes from habits and their check-ins);
+    // the open board or a running timer doesn't change it.
+    [
+      workspace?.boards,
+      workspace?.sessions,
+      workspace?.skills,
+      workspace?.finishedArchive,
+      workspace?.habits,
+      workspace?.checkIns,
+    ],
   );
   const skillsApi: SkillsApi = useMemo(
     () => ({ skills: skills ?? [], index: new SkillIndex(skills ?? []), gamify }),
