@@ -4247,6 +4247,21 @@ button.hm:hover {
   color: var(--ink-3);
 }
 
+/*
+ * Multi-line goal inputs grow with their text instead of being resized by hand.
+ * One line is 40px, like the single-line inputs. :where() keeps this at the same
+ * weight as .goal-input, so a later rule such as .journal-text can still set its
+ * own starting height.
+ */
+:where(textarea).goal-input {
+  height: auto;
+  min-height: 40px;
+  padding: 8px 14px;
+  field-sizing: content;
+  line-height: 1.45;
+  resize: none;
+}
+
 .goal-actions {
   flex-wrap: wrap;
   margin-top: 4px;
@@ -5649,7 +5664,15 @@ button.hm:hover {
 }
 
 .journal-text {
-  resize: vertical;
+  /* Room for a few lines to start with; it grows as you write. */
+  min-height: 112px;
+}
+
+/* Browsers that can't grow a textarea to fit keep the handle; min-height stops it collapsing. */
+@supports not (field-sizing: content) {
+  .journal-text {
+    resize: vertical;
+  }
 }
 
 .journal-side {
@@ -6087,6 +6110,8 @@ button.hm:hover {
 
 .chat-compose textarea {
   flex: 1;
+  /* Grows with the message, then scrolls, like the board's composer. */
+  max-height: 160px;
   resize: none;
 }
 
