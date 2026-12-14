@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-export type TourView = 'boards' | 'you';
+export type TourView = 'boards' | 'you' | 'profile';
 
 type Step = {
   target?: string;

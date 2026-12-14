@@ -1,6 +1,7 @@
 import { dateKeyFromToday } from './dates';
 import { MAX_CARD_GOALS, MAX_GOAL_ENTRIES, MAX_GOAL_TITLE, MAX_GOAL_UNIT, MAX_PER_CARD } from './goals';
 import { LABEL_COLORS, MAX_TAG_NAME } from './labels';
+import { MAX_JOURNAL_TEXT } from './profile';
 import { MAX_CARD_SKILLS, MAX_SKILL_ICON, MAX_SKILL_NAME, MAX_SKILLS, sameName } from './skills';
 import {
   BOARD_COLORS,
@@ -18,7 +19,9 @@ import {
   type GoalMetric,
   type Habit,
   type HabitKind,
+  type JournalEntry,
   type Label,
+  type Profile,
   type RestSettings,
   type LabelColor,
   type Session,
@@ -27,7 +30,8 @@ import {
 } from './types';
 
 const APP = 'rooost';
-const FORMAT_VERSION = 5;
+const FORMAT_VERSION = 6;
+const MAX_IMPORTED_JOURNAL = 3000;
 const MAX_IMPORTED_HABITS = 50;
 const MAX_IMPORTED_CHECKINS = 100000;
 const HABIT_KINDS: HabitKind[] = ['check', 'count', 'number'];
@@ -53,6 +57,8 @@ export type ImportData = {
   habits: Habit[];
   checkIns: CheckIn[];
   rest: RestSettings | null;
+  profile: Profile | null;
+  journal: JournalEntry[];
 };
 
 export type ImportResult = ({ ok: true } & ImportData) | { ok: false; error: string };
@@ -71,6 +77,8 @@ export function downloadBackup(workspace: Workspace) {
     habits: workspace.habits,
     checkIns: workspace.checkIns,
     rest: workspace.rest,
+    profile: workspace.profile,
+    journal: workspace.journal,
   };
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
@@ -339,6 +347,53 @@ function readCheckIn(value: unknown): CheckIn | null {
   return { id: checkIn.id, habitId: checkIn.habitId, day: checkIn.day, value: checkIn.value, at: checkIn.at };
 }
 
+const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '');
+
+function readProfile(value: unknown): Profile | null {
+  const profile = asRecord(value);
+  if (!profile || typeof profile.name !== 'string' || typeof profile.emoji !== 'string') return null;
+  return {
+    name: text(profile.name, 60),
+    emoji: text(profile.emoji, 16) || '🌱',
+    bio: text(profile.bio, 160),
+    word: text(profile.word, 30),
+    intention: text(profile.intention, 300),
+  };
+}
+
+function readJournal(value: unknown): JournalEntry | null {
+  const entry = asRecord(value);
+  const prompts = asRecord(entry?.prompts);
+  if (
+    !entry ||
+    !isId(entry.id) ||
+    !isDayKey(entry.day) ||
+    (entry.kind !== 'day' && entry.kind !== 'area') ||
+    typeof entry.text !== 'string' ||
+    entry.text.length > MAX_JOURNAL_TEXT ||
+    !prompts ||
+    !isTime(entry.updatedAt) ||
+    (entry.areaId !== undefined && !isId(entry.areaId)) ||
+    (entry.rating !== undefined && !(Number.isInteger(entry.rating) && (entry.rating as number) >= 1 && (entry.rating as number) <= 5))
+  ) {
+    return null;
+  }
+  const kept: JournalEntry['prompts'] = {};
+  for (const key of ['win', 'lesson', 'grateful'] as const) {
+    if (typeof prompts[key] === 'string' && prompts[key]) kept[key] = (prompts[key] as string).slice(0, 1000);
+  }
+  return {
+    id: entry.id,
+    day: entry.day,
+    kind: entry.kind,
+    text: entry.text,
+    prompts: kept,
+    updatedAt: entry.updatedAt,
+    ...(typeof entry.areaId === 'string' ? { areaId: entry.areaId } : {}),
+    ...(typeof entry.rating === 'number' ? { rating: entry.rating } : {}),
+  };
+}
+
 function readRest(value: unknown): RestSettings | null {
   const rest = asRecord(value);
   if (
@@ -537,7 +592,7 @@ export async function readBackupFile(file: File): Promise<ImportResult> {
   if (envelope.version === 1) {
     const board = readBoard(envelope.board);
     return board
-      ? { ok: true, boards: withKnownLinks([board], [], []), sessions: [], labels: [], skills: [], goals: [], finishedArchive: [], habits: [], checkIns: [], rest: null }
+      ? { ok: true, boards: withKnownLinks([board], [], []), sessions: [], labels: [], skills: [], goals: [], finishedArchive: [], habits: [], checkIns: [], rest: null, profile: null, journal: [] }
       : { ok: false, error: DAMAGED };
   }
 
@@ -574,12 +629,15 @@ export async function readBackupFile(file: File): Promise<ImportResult> {
   const habits = envelope.version >= 5 ? readList(envelope.habits, MAX_IMPORTED_HABITS, readHabit) : [];
   const checkIns = envelope.version >= 5 ? readList(envelope.checkIns, MAX_IMPORTED_CHECKINS, readCheckIn) : [];
   const rest = envelope.version >= 5 ? readRest(envelope.rest) : null;
+  const profile = envelope.version >= 6 ? readProfile(envelope.profile) : null;
+  const journal = envelope.version >= 6 ? readList(envelope.journal, MAX_IMPORTED_JOURNAL, readJournal) : [];
   if (
     !skills ||
     !goals ||
     !finishedArchive ||
     !habits ||
     !checkIns ||
+    !journal ||
     new Set(habits.map((habit) => habit.id)).size !== habits.length ||
     new Set(skills.map((skill) => skill.id)).size !== skills.length ||
     new Set(goals.map((goal) => goal.id)).size !== goals.length
@@ -599,6 +657,8 @@ export async function readBackupFile(file: File): Promise<ImportResult> {
     // Check-ins for a habit the file doesn't have can't be shown, so they're dropped.
     checkIns: checkIns.filter((checkIn) => habits.some((habit) => habit.id === checkIn.habitId)),
     rest,
+    profile,
+    journal,
   };
 }
 
@@ -774,6 +834,11 @@ export function mergeImport(workspace: Workspace, incoming: ImportData) {
     ? { ...workspace.rest, days: [...new Set([...workspace.rest.days, ...incoming.rest.days])] }
     : workspace.rest;
 
+  // Your own profile stays; one from the file only fills in a profile you never set up.
+  const profile = workspace.profile.name || !incoming.profile ? workspace.profile : incoming.profile;
+  const journalIds = new Set(workspace.journal.map((entry) => entry.id));
+  const newJournal = incoming.journal.filter((entry) => !journalIds.has(entry.id));
+
   const merged: Workspace = {
     ...workspace,
     labels: [...workspace.labels, ...newLabels],
@@ -786,6 +851,8 @@ export function mergeImport(workspace: Workspace, incoming: ImportData) {
     habits: [...workspace.habits, ...newHabits],
     checkIns: [...workspace.checkIns, ...newCheckIns],
     rest,
+    profile,
+    journal: [...workspace.journal, ...newJournal],
   };
   return { workspace: merged, boardCount: added.length, sessionCount: newSessions.length };
 }

@@ -1,5 +1,5 @@
 import { workspaceReducer, type WorkspaceAction } from './reducer';
-import { createBoard, defaultRest, type Card, type Session, type Skill, type Workspace } from './types';
+import { createBoard, defaultProfile, defaultRest, type Card, type Session, type Skill, type Workspace } from './types';
 
 /** Small builders for tests. Not used by the app. */
 
@@ -49,6 +49,9 @@ export function workspaceWith(todo: Card[], done: Card[] = [], extra: Partial<Wo
     habits: [],
     checkIns: [],
     rest: defaultRest(),
+    profile: defaultProfile(),
+    journal: [],
+    circleLinks: [],
     skills: [],
     goals: [],
     finishedArchive: [],

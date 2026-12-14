@@ -11,6 +11,8 @@ import {
   type CheckIn,
   type Goal,
   type Habit,
+  type JournalEntry,
+  type Profile,
   type RestSettings,
   type GoalEntry,
   type Label,
@@ -78,7 +80,12 @@ export type WorkspaceAction =
   | { type: 'moveHabit'; activeId: string; overId: string }
   | { type: 'addCheckIn'; checkIn: CheckIn }
   | { type: 'removeCheckIns'; ids: string[] }
-  | { type: 'setRest'; rest: RestSettings };
+  | { type: 'setRest'; rest: RestSettings }
+  | { type: 'setProfile'; patch: Partial<Profile> }
+  | { type: 'saveJournal'; entry: JournalEntry }
+  | { type: 'deleteJournal'; id: string }
+  | { type: 'setCircleLink'; goalId: string; skillIds: string[] }
+  | { type: 'applyYearPlan'; skills: Skill[]; goals: Goal[]; habits: Habit[]; profile: Partial<Profile> };
 
 function moved<T extends { id: string }>(list: T[], activeId: string, overId: string): T[] {
   const from = list.findIndex((item) => item.id === activeId);
@@ -650,6 +657,7 @@ function changeWorkspace(
 
     case 'addCheckIn':
       if (!workspace.habits.some((habit) => habit.id === action.checkIn.habitId)) return workspace;
+      if (workspace.checkIns.some((checkIn) => checkIn.id === action.checkIn.id)) return workspace;
       return { ...workspace, checkIns: [...workspace.checkIns, action.checkIn] };
 
     case 'removeCheckIns': {
@@ -659,6 +667,42 @@ function changeWorkspace(
 
     case 'setRest':
       return { ...workspace, rest: action.rest };
+
+    case 'setProfile':
+      return { ...workspace, profile: { ...workspace.profile, ...action.patch } };
+
+    case 'saveJournal': {
+      const exists = workspace.journal.some((entry) => entry.id === action.entry.id);
+      return {
+        ...workspace,
+        journal: exists
+          ? workspace.journal.map((entry) => (entry.id === action.entry.id ? action.entry : entry))
+          : [...workspace.journal, action.entry],
+      };
+    }
+
+    case 'deleteJournal':
+      return { ...workspace, journal: workspace.journal.filter((entry) => entry.id !== action.id) };
+
+    case 'setCircleLink': {
+      const others = workspace.circleLinks.filter((link) => link.goalId !== action.goalId);
+      const skillIds = [...new Set(action.skillIds)];
+      return { ...workspace, circleLinks: skillIds.length ? [...others, { goalId: action.goalId, skillIds }] : others };
+    }
+
+    case 'applyYearPlan': {
+      // Planned by planYear, which already skips anything you have; ids are checked again in case.
+      const skillIds = new Set(workspace.skills.map((skill) => skill.id));
+      const goalIds = new Set(workspace.goals.map((goal) => goal.id));
+      const habitIds = new Set(workspace.habits.map((habit) => habit.id));
+      return {
+        ...workspace,
+        skills: [...workspace.skills, ...action.skills.filter((skill) => !skillIds.has(skill.id))],
+        goals: [...workspace.goals, ...action.goals.filter((goal) => !goalIds.has(goal.id))],
+        habits: [...workspace.habits, ...action.habits.filter((habit) => !habitIds.has(habit.id))],
+        profile: { ...workspace.profile, ...action.profile },
+      };
+    }
 
     case 'markGoalsCelebrated': {
       const ids = new Set(action.ids);

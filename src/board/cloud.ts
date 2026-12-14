@@ -2,8 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Workspace } from './types';
 
 // The publishable key is meant to ship to browsers. Row level security protects the data.
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? 'https://iwbvnififwsvhctfonsq.supabase.co';
-const SUPABASE_KEY =
+export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? 'https://iwbvnififwsvhctfonsq.supabase.co';
+export const SUPABASE_KEY =
   import.meta.env.VITE_SUPABASE_ANON_KEY ?? 'sb_publishable_2NLSn9sjVpB51z9mJ6qBcg_oA4qY5uI';
 
 // Cloudflare's always-pass test key stands in during development, where the real key is refused.
